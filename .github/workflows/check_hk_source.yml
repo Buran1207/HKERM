@@ -1,4 +1,4 @@
-name: HKERM - HKEX full universe preview V3 (read only)
+name: HKERM - HKEX full universe preview V4 (read only)
 on:
   workflow_dispatch:
 permissions:
@@ -14,83 +14,10 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements-update.txt
       - run: python -m unittest test_hk_data_update.py
-      - name: Full universe overlap and historical preview
+      - name: Validate complete preview
         shell: bash
         run: |
-          python -u - <<'PY'
-          import re, math, requests, pandas as pd, numpy as np
-          from html import unescape
-          from datetime import datetime
-          from pathlib import Path
-          import update_hk_data as hk
-
-          # Candidate parser for the exchange's two-line quotations layout; must
-          # pass quantitative overlap checks before it can be considered for deployment.
-          NUM = r'(?:[\d,]+(?:\.\d+)?|N/A|-)'
-          FIRST = re.compile(r'^\s*\*?\s*(\d{1,5})\s+.+?\s+(HKD)\s+('+NUM+r')\s+('+NUM+r')\s+('+NUM+r')\s+('+NUM+r')\s*$', re.I)
-          SECOND = re.compile(r'^\s*('+NUM+r')\s+('+NUM+r')\s+('+NUM+r')\s+('+NUM+r')\s*$', re.I)
-          def number(x):
-              try: return float(x.replace(',', ''))
-              except ValueError: return np.nan
-
-          def parse(raw, wanted):
-              lines = raw.splitlines()
-              out = {}
-              duplicates = set()
-              for i,line in enumerate(lines[:-1]):
-                  a=FIRST.fullmatch(line)
-                  if not a: continue
-                  code=f'{int(a[1]):05d}'
-                  if code not in wanted: continue
-                  b=SECOND.fullmatch(lines[i+1])
-                  if not b: continue
-                  # HKEX header PRV.CLO./CLOSING: previous close on line one,
-                  # current close on line two; turnover is line two final field.
-                  close,amount=number(b[1]),number(b[4])
-                  if not (math.isfinite(close) and close>0 and math.isfinite(amount) and amount>=0): continue
-                  if code in out:
-                      duplicates.add(code)
-                  else: out[code]=(wanted[code],close,amount)
-              if duplicates:
-                  raise ValueError(f'Ambiguous rows for {sorted(duplicates)[:30]}')
-              return pd.DataFrame(out.values(),columns=['code','close','amount'])
-
-          # Real published HKEX example (2026-10-20): prev 65.90, close 65.45.
-          example = '     1 CKH HOLDINGS HKD 65.90 65.45 65.90 4,945,718\n       65.45 65.35 65.10 323,709,151'
-          ex = parse(example, {'00001':'0001.HK'}).iloc[0]
-          assert ex.close==65.45 and ex.amount==323709151
-          assert ex.close!=65.90
-
-
-          def fetch(day,wanted):
-              url='https://www.hkex.com.hk/eng/stat/smstat/dayquot/d'+day.strftime('%y%m%d')+'e.htm'
-              with requests.get(url,stream=True,timeout=(15,45),headers={'User-Agent':'HKERM research validation'}) as r:
-                  r.raise_for_status()
-                  buf=bytearray()
-                  for chunk in r.iter_content(65536):
-                      buf.extend(chunk)
-                      if len(buf)>100_000_000: raise RuntimeError('Report size exceeds safety bound')
-              raw=unescape(re.sub(r'<[^>]+>','',buf.decode('utf-8','replace'))).replace('\xa0',' ')
-              assert 'DAILY QUOTATIONS' in raw.upper(), 'Report heading missing'
-              assert day.strftime('%d %b %Y').upper() in raw.upper(), 'Report date mismatch'
-              lines=raw.splitlines()
-              for i,line in enumerate(lines):
-                  if re.search(r'^\s*\*?\s*700\s+TENCENT\s+HKD\s+',line):
-                      print('Tencent report sample:',repr(line[:160]),repr(lines[i+1][:160] if i+1<len(lines) else ''))
-                      if FIRST.fullmatch(line) and i+1<len(lines) and SECOND.fullmatch(lines[i+1]): break
-              return parse(raw,wanted)
-
-          s,q,b,m,t=hk.read_inputs(Path('.'))
-          last=b.date.max(); sessions=hk.expected_sessions(last,datetime.now(hk.HK))
-          if not len(sessions): raise RuntimeError('No missing dates to validate')
-          target=sessions[-1]
-          keys={hk.canonical(c):c for c in m.code}
-          assert len(keys)==len(m)
-          print(f'Full-universe preview: {len(keys)} securities; {len(sessions)} missing sessions; {last.date()} to {target.date()}')
-          anchor=s[s.date==last].set_index('code')
-          # Two actual prior sessions establish price and turnover semantics.
-          for day in b.date.sort_values().iloc[-2:]:
-              got=fetch(day,keys)
-              old=s.loc[s.date==day,['code','close','amount']]
-              overlap=old.merge(got,on='code',suffixes=('_old','_new'))
-              close_ok=np.isclose(overlap.close_old,overlap.close_new,rtol=.0005,atol=.001)
+          set -euo pipefail
+          python -u preview_hkex.py | tee "$RUNNER_TEMP/hkerm_preview.log"
+          grep -Fxq 'HKERM_PREVIEW_COMPLETE_V4' "$RUNNER_TEMP/hkerm_preview.log"
+          echo 'All preview stages completed; no production data changed.'
