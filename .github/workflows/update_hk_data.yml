@@ -10,7 +10,6 @@ on:
       - 'update_hk_data.py'
       - 'requirements-update.txt'
       - 'test_hk_data_update.py'
-      - '.github/workflows/update_hk_data.yml'
 permissions:
   contents: write
 concurrency:
@@ -20,7 +19,7 @@ jobs:
   update:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,8 +34,21 @@ jobs:
         run: python -m pip install -r requirements-update.txt
       - name: Verify original fixed-horizon calculations
         run: python -m unittest test_hk_data_update.py
+      - name: Restore verified quote checkpoint
+        uses: actions/cache/restore@v4
+        with:
+          path: .hkerm_quote_cache
+          key: hkerm-quotes-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            hkerm-quotes-v1-${{ runner.os }}-
       - name: Refresh and validate
         run: python -u update_hk_data.py
+      - name: Save partial quote checkpoint on failure
+        if: ${{ failure() && hashFiles('.hkerm_quote_cache/state.json') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .hkerm_quote_cache
+          key: hkerm-quotes-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Commit validated tables
         shell: bash
         run: |
