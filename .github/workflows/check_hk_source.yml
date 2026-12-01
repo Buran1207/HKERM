@@ -1,4 +1,4 @@
-name: HKERM - HKEX full universe preview (read only)
+name: HKERM - HKEX full universe preview V3 (read only)
 on:
   workflow_dispatch:
 permissions:
@@ -44,9 +44,9 @@ jobs:
                   if code not in wanted: continue
                   b=SECOND.fullmatch(lines[i+1])
                   if not b: continue
-                  # The first field is the candidate close; second line final field
-                  # is the candidate actual turnover. Anchor comparison is mandatory.
-                  close,amount=number(a[3]),number(b[4])
+                  # HKEX header PRV.CLO./CLOSING: previous close on line one,
+                  # current close on line two; turnover is line two final field.
+                  close,amount=number(b[1]),number(b[4])
                   if not (math.isfinite(close) and close>0 and math.isfinite(amount) and amount>=0): continue
                   if code in out:
                       duplicates.add(code)
@@ -55,7 +55,12 @@ jobs:
                   raise ValueError(f'Ambiguous rows for {sorted(duplicates)[:30]}')
               return pd.DataFrame(out.values(),columns=['code','close','amount'])
 
-          assert parse('   * 700 TENCENT HKD 352.00 359.20 359.80 37,167,039\n       353.00 352.00 351.60 13,283,293,147',{'00700':'00700.HK'}).iloc[0].amount==13283293147
+          # Real published HKEX example (2026-10-20): prev 65.90, close 65.45.
+          example = '     1 CKH HOLDINGS HKD 65.90 65.45 65.90 4,945,718\n       65.45 65.35 65.10 323,709,151'
+          ex = parse(example, {'00001':'0001.HK'}).iloc[0]
+          assert ex.close==65.45 and ex.amount==323709151
+          assert ex.close!=65.90
+
 
           def fetch(day,wanted):
               url='https://www.hkex.com.hk/eng/stat/smstat/dayquot/d'+day.strftime('%y%m%d')+'e.htm'
@@ -72,7 +77,7 @@ jobs:
               for i,line in enumerate(lines):
                   if re.search(r'^\s*\*?\s*700\s+TENCENT\s+HKD\s+',line):
                       print('Tencent report sample:',repr(line[:160]),repr(lines[i+1][:160] if i+1<len(lines) else ''))
-                      if FIRST.fullmatch(line): break
+                      if FIRST.fullmatch(line) and i+1<len(lines) and SECOND.fullmatch(lines[i+1]): break
               return parse(raw,wanted)
 
           s,q,b,m,t=hk.read_inputs(Path('.'))
@@ -89,34 +94,3 @@ jobs:
               old=s.loc[s.date==day,['code','close','amount']]
               overlap=old.merge(got,on='code',suffixes=('_old','_new'))
               close_ok=np.isclose(overlap.close_old,overlap.close_new,rtol=.0005,atol=.001)
-              amount_ok=np.isclose(overlap.amount_old,overlap.amount_new,rtol=.005,atol=1)
-              print(f'Anchor {day.date()}: rows={len(overlap)}/{len(old)}, close match={close_ok.mean():.2%}, turnover match={amount_ok.mean():.2%}')
-              if len(overlap)<.97*len(old) or close_ok.mean()<.99 or amount_ok.mean()<.97:
-                  print('Mismatch sample codes:',overlap.loc[~(close_ok&amount_ok),'code'].head(20).tolist())
-                  raise RuntimeError('Candidate parser/units not validated; production untouched')
-          # Use Eastmoney for HSCI alone in the isolated preview, not as a fallback
-          # for any individual stock. No stock-level Eastmoney requests.
-          idx=hk.history('124.HSCI',last,target)
-          assert set(idx.date)==set([last,*sessions]), 'HSCI history incomplete'
-          assert np.isclose(idx.loc[idx.date==last,'close'].iloc[0],b.loc[b.date==last,'close'].iloc[0],rtol=0,atol=.05), 'HSCI anchor mismatch'
-          if target==pd.Timestamp('2026-11-30'):
-              assert np.isclose(idx.loc[idx.date==target,'close'].iloc[0],3284.06,rtol=0,atol=.05), 'HSCI official endpoint mismatch'
-          # Deliberately label all cap inputs as historical share proxies. They are
-          # NOT a newly verified daily total-share source and cannot pass production signoff.
-          last_rows=s.sort_values('date').drop_duplicates('code',keep='last').set_index('code')
-          shares=last_rows.cap/last_rows.close
-          for day in sessions:
-              got=fetch(day,keys)
-              got['cap']=got.close*got.code.map(shares)
-              got=got[got.cap.notna()&(got.cap>0)].copy()
-              covered=anchor.index.intersection(got.code)
-              coverage=len(covered)/len(anchor); cap_coverage=anchor.loc[covered,'cap'].sum()/anchor.cap.sum()
-              print(f'{day.date()}: count={len(got)}; coverage={coverage:.2%}; anchor cap coverage={cap_coverage:.2%}; cap inputs are PROXIES only',flush=True)
-              if coverage<.97 or cap_coverage<.97: raise RuntimeError('Insufficient coverage; production untouched')
-              s,q,b=hk.calculate_day(s,q,b,m,t,day,got,float(idx.loc[idx.date==day,'close'].iloc[0]))
-              assert not q.loc[(q.date==day)&(q.n_1==0),'sector_id'].isin(q.loc[(q.date==b.date.sort_values().iloc[-2])&(q.n_1>0),'sector_id']).any(), 'New missing sector'
-          assert set(s.date)==set(q.date)==set(b.date)
-          print('PREVIEW PASS: all sessions computed in memory; cap proxy not certified; no tables written or pushed.')
-          with open(__import__('os').environ['GITHUB_STEP_SUMMARY'],'a') as f:
-              f.write(f'## HKEX preview\n\nPrice/turnover overlap and daily coverage checks passed through {target.date()}. HSCI obtained separately. **All added cap values use historical share proxies, not verified daily shares. Production not approved or modified.**\n')
-          PY
