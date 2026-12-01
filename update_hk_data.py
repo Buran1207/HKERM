@@ -208,9 +208,8 @@ def patch_cache(root):
 
 
 def update(root, now, dry_run=False):
-    if now.hour < 17:
-        print('Before 17:00 HKT; defer to the automatic after-close schedule.')
-        return
+    # Manual, push and scheduled runs all refresh the latest eligible completed
+    # session. Before 17:00 HKT, exclude today but still backfill prior sessions.
     s,q,b,m,t=read_inputs(root)
     last=b.date.max()
     sessions=expected_sessions(last,now)
@@ -218,6 +217,9 @@ def update(root, now, dry_run=False):
         print(f'No completed new XHKG session after {last.date()}; no change.')
         return
     target=sessions[-1]
+    current_session = target.date() == now.date()
+    print(f'HKT {now.isoformat()}: local data through {last.date()}; '
+          f'completed-session target {target.date()}; {len(sessions)} missing sessions.', flush=True)
     # Do not fetch an incomplete current session if the workflow is run manually.
     idx=history('124.HSCI',last,target)
     anchor=idx[idx.date==last]
@@ -258,7 +260,11 @@ def update(root, now, dry_run=False):
     # Fetch current total cap snapshot for latest session if it is available as of target.
     # A stale or missing cap does not turn into a fake close or turnover. It is
     # explicitly marked as a carried-share proxy in the data manifest.
-    snap=spot_snapshot(set(keys))
+    # A current intraday snapshot must never provide yesterday's share count.
+    # On historical-only runs the same carried-share method as backfill applies.
+    snap=spot_snapshot(set(keys)) if current_session else {}
+    if not current_session:
+        print('Historical-only target: using last known shares; no current-day spot data.', flush=True)
     audit=[]
     for day in sessions:
         d=raw[raw.date==day][['code','close','amount']].copy()
@@ -292,7 +298,7 @@ def update(root, now, dry_run=False):
         day_audit.update(stock_count=len(d),active_coverage=coverage,anchor_cap_coverage=cap_coverage)
         if coverage<MIN_COVERAGE or cap_coverage<.97:
             raise RuntimeError(f'Insufficient coverage: {day_audit}')
-        if day==target and day_audit['reported_cap']<.8*len(d):
+        if current_session and day==target and day_audit['reported_cap']<.8*len(d):
             raise RuntimeError(f'Fresh compatible total-cap coverage too low: {day_audit["reported_cap"]}/{len(d)}; refuse to silently change weights')
         s,q,b=calculate_day(s,q,b,m,t,day,d,float(idx.loc[idx.date==day,'close'].iloc[0]))
         # If a sector previously had a valid one-day return, do not reset RRG due
@@ -313,7 +319,7 @@ def update(root, now, dry_run=False):
               'asof':str(target.date()),'created':now.isoformat(),'source':'Eastmoney',
               'benchmark':'124.HSCI','price_adjustment':'none','fields':['stock_daily.csv.gz','sector_daily.csv.gz','benchmark.csv'],
               'cap_method':'fresh compatible f20 or close * last known total-share proxy; historical gap never uses future shares',
-              'prior_asof':str(last.date()),'overlap_exceptions':mismatch,'daily_audit':previous_audit+audit}
+              'prior_asof':str(last.date()),'current_session_snapshot_required':current_session,'overlap_exceptions':mismatch,'daily_audit':previous_audit+audit}
     if dry_run:
         print(json.dumps(manifest,ensure_ascii=False));return
     # Stage all files before replacing; GitHub only commits after all checks pass.
