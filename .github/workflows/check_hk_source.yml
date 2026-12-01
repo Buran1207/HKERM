@@ -1,79 +1,122 @@
-name: HKERM - public source diagnostic (read only)
+name: HKERM - HKEX full universe preview (read only)
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  check:
+  preview:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements-update.txt
-      - name: Test market data sources without changing files
+      - run: python -m unittest test_hk_data_update.py
+      - name: Full universe overlap and historical preview
         shell: bash
         run: |
           python -u - <<'PY'
-          import re, requests, pandas as pd
+          import re, math, requests, pandas as pd, numpy as np
           from html import unescape
-          import update_hk_data as hk
           from datetime import datetime
           from pathlib import Path
-          b = pd.read_csv('data/benchmark.csv', parse_dates=['date'])
-          last = b.date.max()
-          sessions = hk.expected_sessions(last, datetime.now(hk.HK))
-          target = sessions[-1] if len(sessions) else last
-          print(f'Production data: {last.date()}; target: {target.date()}')
-          results = {}
-          def test(name, func):
-              try:
-                  result = func()
-                  results[name] = result
-              except Exception as exc:
-                  results[name] = f'FAIL: {type(exc).__name__}: {exc}'
-              print(name, results[name], flush=True)
-          def eastmoney():
-              df = hk.history('124.HSCI', last, target)
-              anchor = df[df.date == last]
-              assert len(anchor)==1 and abs(anchor.close.iloc[0]-b.loc[b.date==last,'close'].iloc[0])<=0.05, 'HSCI anchor mismatch'
-              assert set(df[df.date>last].date)==set(sessions), 'HSCI dates incomplete'
-              d = hk.history('128.02388', last, target)
-              assert len(d) and d.date.max()==target and d.amount.notna().all(), '02388 missing close/turnover'
-              return f'PASS sample: HSCI {len(df)} rows; 02388 {len(d)} rows; latest {target.date()}. Not a full-universe test.'
-          def hkex_report(day):
+          import update_hk_data as hk
+
+          # Candidate parser for the exchange's two-line quotations layout; must
+          # pass quantitative overlap checks before it can be considered for deployment.
+          NUM = r'(?:[\d,]+(?:\.\d+)?|N/A|-)'
+          FIRST = re.compile(r'^\s*\*?\s*(\d{1,5})\s+.+?\s+(HKD)\s+('+NUM+r')\s+('+NUM+r')\s+('+NUM+r')\s+('+NUM+r')\s*$', re.I)
+          SECOND = re.compile(r'^\s*('+NUM+r')\s+('+NUM+r')\s+('+NUM+r')\s+('+NUM+r')\s*$', re.I)
+          def number(x):
+              try: return float(x.replace(',', ''))
+              except ValueError: return np.nan
+
+          def parse(raw, wanted):
+              lines = raw.splitlines()
+              out = {}
+              duplicates = set()
+              for i,line in enumerate(lines[:-1]):
+                  a=FIRST.fullmatch(line)
+                  if not a: continue
+                  code=f'{int(a[1]):05d}'
+                  if code not in wanted: continue
+                  b=SECOND.fullmatch(lines[i+1])
+                  if not b: continue
+                  # The first field is the candidate close; second line final field
+                  # is the candidate actual turnover. Anchor comparison is mandatory.
+                  close,amount=number(a[3]),number(b[4])
+                  if not (math.isfinite(close) and close>0 and math.isfinite(amount) and amount>=0): continue
+                  if code in out:
+                      duplicates.add(code)
+                  else: out[code]=(wanted[code],close,amount)
+              if duplicates:
+                  raise ValueError(f'Ambiguous rows for {sorted(duplicates)[:30]}')
+              return pd.DataFrame(out.values(),columns=['code','close','amount'])
+
+          assert parse('   * 700 TENCENT HKD 352.00 359.20 359.80 37,167,039\n       353.00 352.00 351.60 13,283,293,147',{'00700':'00700.HK'}).iloc[0].amount==13283293147
+
+          def fetch(day,wanted):
               url='https://www.hkex.com.hk/eng/stat/smstat/dayquot/d'+day.strftime('%y%m%d')+'e.htm'
-              with requests.get(url, timeout=(10,35), stream=True, headers={'User-Agent':'HKERM market data diagnostic'}) as r:
+              with requests.get(url,stream=True,timeout=(15,45),headers={'User-Agent':'HKERM research validation'}) as r:
                   r.raise_for_status()
                   buf=bytearray()
                   for chunk in r.iter_content(65536):
                       buf.extend(chunk)
-                      if len(buf)>=2_000_000: break
-              raw=unescape(re.sub(r'<[^>]+>', '', buf.decode('utf-8','replace')))
-              assert 'DAILY QUOTATIONS' in raw.upper(), 'missing report heading'
-              assert day.strftime('%d %b %Y').upper() in raw.upper(), 'report date not found'
-              lines=[line.strip()[:220] for line in raw.splitlines() if re.search(r'\b(?:TENCENT|BOC HONG KONG|HSBC HOLDINGS)\b',line,re.I)]
-              print('Sample HKEX report lines:',lines[:12])
-              assert lines, 'stock rows not found in sampled report'
-              return f'PASS report sample ({len(buf)} bytes); parser/turnover/cap coverage not yet certified'
-          def hsci_public():
-              url='https://www.hsi.com.hk/en-hk/indexes/all-indexes/index-details/?seriesCode=hsci'
-              r=requests.get(url,timeout=(10,25));r.raise_for_status()
-              return f'HTTP {r.status_code}; official page reachable only, daily historical data not certified'
-          def hsci_history_page():
-              url='https://www.investing.com/indices/hang-seng-comp-i-historical-data'
-              r=requests.get(url,timeout=(10,25));r.raise_for_status()
-              assert re.search(r'Hang Seng Comp|HSCI',r.text,re.I), 'index identification not found'
-              return f'HTTP {r.status_code}; history page reachable only, machine-readable dates and access rights not certified'
-          test('Eastmoney exact benchmark and one stock',eastmoney)
-          test('HKEX report overlap',lambda:hkex_report(last))
-          if target != last: test('HKEX report target',lambda:hkex_report(target))
-          test('Hang Seng Indexes official page',hsci_public)
-          test('HSCI public historical page',hsci_history_page)
+                      if len(buf)>100_000_000: raise RuntimeError('Report size exceeds safety bound')
+              raw=unescape(re.sub(r'<[^>]+>','',buf.decode('utf-8','replace'))).replace('\xa0',' ')
+              assert 'DAILY QUOTATIONS' in raw.upper(), 'Report heading missing'
+              assert day.strftime('%d %b %Y').upper() in raw.upper(), 'Report date mismatch'
+              lines=raw.splitlines()
+              for i,line in enumerate(lines):
+                  if re.search(r'^\s*\*?\s*700\s+TENCENT\s+HKD\s+',line):
+                      print('Tencent report sample:',repr(line[:160]),repr(lines[i+1][:160] if i+1<len(lines) else ''))
+                      if FIRST.fullmatch(line): break
+              return parse(raw,wanted)
+
+          s,q,b,m,t=hk.read_inputs(Path('.'))
+          last=b.date.max(); sessions=hk.expected_sessions(last,datetime.now(hk.HK))
+          if not len(sessions): raise RuntimeError('No missing dates to validate')
+          target=sessions[-1]
+          keys={hk.canonical(c):c for c in m.code}
+          assert len(keys)==len(m)
+          print(f'Full-universe preview: {len(keys)} securities; {len(sessions)} missing sessions; {last.date()} to {target.date()}')
+          anchor=s[s.date==last].set_index('code')
+          # Two actual prior sessions establish price and turnover semantics.
+          for day in b.date.sort_values().iloc[-2:]:
+              got=fetch(day,keys)
+              old=s.loc[s.date==day,['code','close','amount']]
+              overlap=old.merge(got,on='code',suffixes=('_old','_new'))
+              close_ok=np.isclose(overlap.close_old,overlap.close_new,rtol=.0005,atol=.001)
+              amount_ok=np.isclose(overlap.amount_old,overlap.amount_new,rtol=.005,atol=1)
+              print(f'Anchor {day.date()}: rows={len(overlap)}/{len(old)}, close match={close_ok.mean():.2%}, turnover match={amount_ok.mean():.2%}')
+              if len(overlap)<.97*len(old) or close_ok.mean()<.99 or amount_ok.mean()<.97:
+                  print('Mismatch sample codes:',overlap.loc[~(close_ok&amount_ok),'code'].head(20).tolist())
+                  raise RuntimeError('Candidate parser/units not validated; production untouched')
+          # Use Eastmoney for HSCI alone in the isolated preview, not as a fallback
+          # for any individual stock. No stock-level Eastmoney requests.
+          idx=hk.history('124.HSCI',last,target)
+          assert set(idx.date)==set([last,*sessions]), 'HSCI history incomplete'
+          assert np.isclose(idx.loc[idx.date==last,'close'].iloc[0],b.loc[b.date==last,'close'].iloc[0],rtol=0,atol=.05), 'HSCI anchor mismatch'
+          if target==pd.Timestamp('2026-11-30'):
+              assert np.isclose(idx.loc[idx.date==target,'close'].iloc[0],3284.06,rtol=0,atol=.05), 'HSCI official endpoint mismatch'
+          # Deliberately label all cap inputs as historical share proxies. They are
+          # NOT a newly verified daily total-share source and cannot pass production signoff.
+          last_rows=s.sort_values('date').drop_duplicates('code',keep='last').set_index('code')
+          shares=last_rows.cap/last_rows.close
+          for day in sessions:
+              got=fetch(day,keys)
+              got['cap']=got.close*got.code.map(shares)
+              got=got[got.cap.notna()&(got.cap>0)].copy()
+              covered=anchor.index.intersection(got.code)
+              coverage=len(covered)/len(anchor); cap_coverage=anchor.loc[covered,'cap'].sum()/anchor.cap.sum()
+              print(f'{day.date()}: count={len(got)}; coverage={coverage:.2%}; anchor cap coverage={cap_coverage:.2%}; cap inputs are PROXIES only',flush=True)
+              if coverage<.97 or cap_coverage<.97: raise RuntimeError('Insufficient coverage; production untouched')
+              s,q,b=hk.calculate_day(s,q,b,m,t,day,got,float(idx.loc[idx.date==day,'close'].iloc[0]))
+              assert not q.loc[(q.date==day)&(q.n_1==0),'sector_id'].isin(q.loc[(q.date==b.date.sort_values().iloc[-2])&(q.n_1>0),'sector_id']).any(), 'New missing sector'
+          assert set(s.date)==set(q.date)==set(b.date)
+          print('PREVIEW PASS: all sessions computed in memory; cap proxy not certified; no tables written or pushed.')
           with open(__import__('os').environ['GITHUB_STEP_SUMMARY'],'a') as f:
-              f.write('## Read-only source diagnostic\n\nThis is NOT a production update.\n\n')
-              for k,v in results.items(): f.write(f'- **{k}**: {v}\n')
-          print('DIAGNOSTIC COMPLETE. No data was changed or pushed. Review individual results; a green workflow is not a data update.')
+              f.write(f'## HKEX preview\n\nPrice/turnover overlap and daily coverage checks passed through {target.date()}. HSCI obtained separately. **All added cap values use historical share proxies, not verified daily shares. Production not approved or modified.**\n')
           PY
