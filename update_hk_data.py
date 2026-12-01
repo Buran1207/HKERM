@@ -8,7 +8,7 @@ import math
 import os
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -39,19 +39,36 @@ def num(x):
         return np.nan
 
 
+# Pace *all* Eastmoney calls, including benchmark and spot pages. Do not
+# rotate IPs, hosts or identities, and do not hammer a disconnected endpoint.
+REQUEST_INTERVAL = 3.0
+_last_request = None
+_session = requests.Session()
+
+
+class EastmoneyUnavailable(RuntimeError):
+    pass
+
+
 def request_json(url, params):
-    for attempt in range(4):
-        try:
-            r = requests.get(url, params=params, headers=HEADERS, timeout=(10, 25))
-            r.raise_for_status()
-            j = r.json()
-            if not isinstance(j, dict) or j.get('rc', 0) != 0:
-                raise RuntimeError(f'Unexpected response: {str(j)[:200]}')
-            return j.get('data')
-        except (requests.RequestException, ValueError, RuntimeError) as exc:
-            if attempt == 3:
-                raise RuntimeError(f'Eastmoney request failed: {params}: {exc}') from exc
-            time.sleep(2 ** attempt)
+    global _last_request
+    if _last_request is not None:
+        time.sleep(max(0.0, REQUEST_INTERVAL - (time.monotonic() - _last_request)))
+    _last_request = time.monotonic()
+    try:
+        r = _session.get(url, params=params, headers=HEADERS, timeout=(10, 25))
+        r.raise_for_status()
+        j = r.json()
+        if not isinstance(j, dict) or j.get('rc', 0) != 0:
+            raise ValueError(f'Unexpected response: {str(j)[:200]}')
+        return j.get('data')
+    except (requests.RequestException, ValueError) as exc:
+        # A disconnect may be a provider cooldown. Stop this run rather than
+        # repeatedly hitting it; the next scheduled/manual run can resume.
+        raise EastmoneyUnavailable(
+            f'Eastmoney unavailable for {params.get("secid", "spot")}: {exc}; '
+            'stopping requests; validated history checkpoint retained; '
+            'no production tables published. Do not immediately retry.') from exc
 
 
 def canonical(code):
@@ -192,6 +209,53 @@ def calculate_day(s, q, b, m, t, date, quotes, index_close):
     return (pd.concat([s,z[s.columns]],ignore_index=True),pd.concat([q,sec[q.columns]],ignore_index=True),pd.concat([b,pd.DataFrame([b_row])[b.columns]],ignore_index=True))
 
 
+def prepare_checkpoint(root, last, sessions):
+    """Resume the exact completed-session interval; never use future bars."""
+    cache = root / '.hkerm_quote_cache'
+    state_file = cache / 'state.json'
+    target = sessions[-1]
+    reusable = False
+    if state_file.exists():
+        try:
+            old = json.loads(state_file.read_text(encoding='utf-8'))
+            pinned = pd.Timestamp(old['target'])
+            reusable = (old['version'] == 1 and old['anchor'] == str(last.date())
+                        and pinned in sessions and any(cache.glob('128.*.csv')))
+            if reusable:
+                target = pinned
+        except (ValueError, KeyError, TypeError, OSError):
+            pass
+    if not reusable and cache.exists():
+        shutil.rmtree(cache)
+    cache.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(json.dumps({'version':1, 'anchor':str(last.date()),
+                                     'target':str(target.date())}), encoding='utf-8')
+    return cache, sessions[sessions <= target]
+
+
+def cached_history(cache, secid, start, end):
+    """Only store actual nonempty provider responses, not errors or fake rows."""
+    path = cache / f'{secid}.csv'
+    if path.exists():
+        try:
+            frame = pd.read_csv(path, parse_dates=['date'], float_precision='round_trip')
+            if (list(frame.columns) == ['date','close','amount'] and not frame.empty
+                and not frame.date.duplicated().any() and frame.date.between(start,end).all()
+                and (frame.close > 0).all()):
+                return frame, True
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+        path.unlink(missing_ok=True)
+    frame = history(secid, start, end)
+    if not frame.empty:
+        if not frame.date.between(start,end).all():
+            raise RuntimeError(f'{secid}: returned dates outside checkpoint interval')
+        temp = path.with_suffix('.tmp')
+        frame.to_csv(temp,index=False,date_format='%Y-%m-%d')
+        os.replace(temp,path)
+    return frame, False
+
+
 def patch_cache(root):
     # The repository's current data loader has no cache key tied to data files.
     # Only touch these two lines, not RRG, UI, or algorithm. Refuse unknown versions.
@@ -216,12 +280,18 @@ def update(root, now, dry_run=False):
     if not len(sessions):
         print(f'No completed new XHKG session after {last.date()}; no change.')
         return
+    latest_eligible=sessions[-1]
+    checkpoint,sessions=prepare_checkpoint(root,last,sessions)
     target=sessions[-1]
+    if target < latest_eligible:
+        print(f'Resuming saved interval through {target.date()}; latest eligible is '
+              f'{latest_eligible.date()}. Subsequent run will catch up.', flush=True)
     current_session = target.date() == now.date()
     print(f'HKT {now.isoformat()}: local data through {last.date()}; '
           f'completed-session target {target.date()}; {len(sessions)} missing sessions.', flush=True)
     # Do not fetch an incomplete current session if the workflow is run manually.
     idx=history('124.HSCI',last,target)
+    print('HSCI response received; checking overlap and calendar.',flush=True)
     anchor=idx[idx.date==last]
     if len(anchor)!=1 or not np.isclose(anchor.close.iloc[0],b.loc[b.date==last,'close'].iloc[0],rtol=0,atol=.05):
         raise RuntimeError('HSCI overlap mismatch / missing anchor: refuse to substitute HSI or splice different index.')
@@ -232,20 +302,18 @@ def update(root, now, dry_run=False):
         raise RuntimeError('Ambiguous normalized codes')
     anchor_rows=s.loc[s.date==last].set_index('code')
     active=set(anchor_rows.index)
-    # 581 small requests only for the missing interval. Errors are retried and
-    # distinguished from genuine empty/suspended histories; any transport error stops publication.
-    def fetch(k,c):
-        df=history('128.'+k,last,target)
-        time.sleep(.2)
-        df['code']=c
-        return df
+    # Sequential retrieval with durable checkpoints. Never skip a transport
+    # failure or treat it as a suspended stock. Production files stay untouched
+    # until the complete interval passes the original coverage checks.
     pieces=[]
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        tasks={pool.submit(fetch,k,c):c for k,c in keys.items()}
-        for i,job in enumerate(as_completed(tasks),1):
-            pieces.append(job.result())
-            if i%50==0:
-                print(f'Quotes checked: {i}/{len(tasks)}',flush=True)
+    reused=0
+    for i,(k,c) in enumerate(keys.items(),1):
+        df,hit=cached_history(checkpoint,'128.'+k,last,target)
+        reused+=int(hit)
+        df['code']=c
+        pieces.append(df)
+        if i==1 or i%20==0 or i==len(keys):
+            print(f'Quotes checked: {i}/{len(keys)} ({reused} cached)',flush=True)
     raw=pd.concat(pieces,ignore_index=True)
     # Verify raw price continuity against old data; no correction of old iFinD rows.
     overlap=raw[raw.date==last].merge(anchor_rows[['close']],left_on='code',right_index=True,suffixes=('','_old'))
@@ -336,9 +404,19 @@ def update(root, now, dry_run=False):
         os.replace(tmp/'HK_DATA_SYNC_MANIFEST.json',root/'HK_DATA_SYNC_MANIFEST.json')
         if cache is not None:
             os.replace(tmp/'app.py',root/'app.py')
+    shutil.rmtree(checkpoint,ignore_errors=True)
     print(f'Validated update through {target.date()}')
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--dry-run',action='store_true');a=p.parse_args()
-    update(ROOT,datetime.now(HK),a.dry_run)
+    try:
+        update(ROOT,datetime.now(HK),a.dry_run)
+    except EastmoneyUnavailable:
+        # Save the partial data through the workflow failure handler.
+        raise
+    except Exception:
+        # A validation error is not a transport interruption. Avoid reusing a
+        # known-invalid checkpoint on future runs.
+        shutil.rmtree(ROOT/'.hkerm_quote_cache',ignore_errors=True)
+        raise
