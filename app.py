@@ -136,7 +136,7 @@ def display_states(series):return series.map(lambda x:T(x))
 COLORS={'rise':'#168c78','fall':'#d65c61','navy':'#172d49','blue':'#3e79ae','gold':'#d5a453'}
 
 @st.cache_data(show_spinner=False)
-def load():
+def load(data_version):
  d=BASE/'data'
  s=pd.read_csv(d/'sector_daily.csv.gz',dtype={'sector_id':str,'sector':str},parse_dates=['date'])
  p=pd.read_csv(d/'stock_daily.csv.gz',dtype={'code':str},parse_dates=['date'])
@@ -145,7 +145,7 @@ def load():
  b=pd.read_csv(d/'benchmark.csv',parse_dates=['date'])
  for col in ['HSI','HSCEI','HSTECH']:m[col]=pd.to_numeric(m[col],errors='coerce').fillna(0).astype(int)
  return s,p,m,t,b
-sectors,prices,master,tax,bench=load()
+sectors,prices,master,tax,bench=load(tuple((BASE/'data'/name).stat().st_mtime_ns for name in ('sector_daily.csv.gz','stock_daily.csv.gz','stock_master.csv','taxonomy.csv','benchmark.csv')))
 sectors=sectors.merge(tax[['sector_id','industry']],on='sector_id',how='left')
 # Research-calendar dates are actual bundled sessions shared by sector and HSCI.
 calendar=pd.DatetimeIndex(sorted(set(sectors.date)&set(bench.date)))

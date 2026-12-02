@@ -1,11 +1,485 @@
 {
-  "release_id": "HK_RAW_20261103T054415Z_14b1d413",
-  "asof": "2026-11-02",
-  "created": "2026-11-03T05:45:20.176266+00:00",
+  "release_id": "HK_HKEX_20261202T115334",
+  "asof": "2026-12-01",
+  "requested_asof": "2026-12-01",
+  "pending_report": false,
+  "pending_index": false,
+  "report_asof": "2026-12-01",
+  "created": "2026-12-02T11:53:34.619344+08:00",
+  "prior_asof": "2026-11-05",
+  "source": "HKEX Daily Quotations",
+  "benchmark": "Eastmoney 124.HSCI",
+  "price_adjustment": "none",
   "fields": [
     "stock_daily.csv.gz",
     "sector_daily.csv.gz",
     "benchmark.csv"
   ],
-  "backup": "C:\\code\\DATA\\HK\\_SITE_BACKUPS\\20261103_134518"
+  "cap_method": "official close * last known shares inferred from historical cap/close; not daily verified issued shares",
+  "overlap_checks": [
+    {
+      "date": "2026-11-04",
+      "matched": 574,
+      "close_match": 1.0,
+      "amount_match": 1.0
+    },
+    {
+      "date": "2026-11-05",
+      "matched": 574,
+      "close_match": 1.0,
+      "amount_match": 1.0
+    }
+  ],
+  "daily_audit": [
+    {
+      "date": "2026-11-06",
+      "stock_count": 574,
+      "active_coverage": 0.9930795847750865,
+      "anchor_cap_coverage": 0.999349758184836,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [],
+      "new_empty_sectors": [],
+      "empty_sector_members": {}
+    },
+    {
+      "date": "2026-11-09",
+      "stock_count": 574,
+      "active_coverage": 0.9930795847750865,
+      "anchor_cap_coverage": 0.999349758184836,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [],
+      "new_empty_sectors": [],
+      "empty_sector_members": {}
+    },
+    {
+      "date": "2026-11-10",
+      "stock_count": 574,
+      "active_coverage": 0.9930795847750865,
+      "anchor_cap_coverage": 0.999349758184836,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [],
+      "new_empty_sectors": [],
+      "empty_sector_members": {}
+    },
+    {
+      "date": "2026-11-11",
+      "stock_count": 574,
+      "active_coverage": 0.9930795847750865,
+      "anchor_cap_coverage": 0.999349758184836,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [],
+      "new_empty_sectors": [],
+      "empty_sector_members": {}
+    },
+    {
+      "date": "2026-11-12",
+      "stock_count": 574,
+      "active_coverage": 0.9930795847750865,
+      "anchor_cap_coverage": 0.999349758184836,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [],
+      "new_empty_sectors": [],
+      "empty_sector_members": {}
+    },
+    {
+      "date": "2026-11-13",
+      "stock_count": 573,
+      "active_coverage": 0.9913494809688581,
+      "anchor_cap_coverage": 0.9991539095842358,
+      "missing_codes": {
+        "0017.HK": "halted",
+        "0853.HK": "suspended",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [],
+      "new_empty_sectors": [],
+      "empty_sector_members": {}
+    },
+    {
+      "date": "2026-11-16",
+      "stock_count": 574,
+      "active_coverage": 0.9930795847750865,
+      "anchor_cap_coverage": 0.999349758184836,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [],
+      "new_empty_sectors": [],
+      "empty_sector_members": {}
+    },
+    {
+      "date": "2026-11-17",
+      "stock_count": 574,
+      "active_coverage": 0.9930795847750865,
+      "anchor_cap_coverage": 0.999349758184836,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [],
+      "new_empty_sectors": [],
+      "empty_sector_members": {}
+    },
+    {
+      "date": "2026-11-18",
+      "stock_count": 574,
+      "active_coverage": 0.9930795847750865,
+      "anchor_cap_coverage": 0.999349758184836,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [],
+      "new_empty_sectors": [],
+      "empty_sector_members": {}
+    },
+    {
+      "date": "2026-11-19",
+      "stock_count": 574,
+      "active_coverage": 0.9930795847750865,
+      "anchor_cap_coverage": 0.999349758184836,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [],
+      "new_empty_sectors": [],
+      "empty_sector_members": {}
+    },
+    {
+      "date": "2026-11-20",
+      "stock_count": 574,
+      "active_coverage": 0.9930795847750865,
+      "anchor_cap_coverage": 0.999349758184836,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [],
+      "new_empty_sectors": [],
+      "empty_sector_members": {}
+    },
+    {
+      "date": "2026-11-23",
+      "stock_count": 573,
+      "active_coverage": 0.9913494809688581,
+      "anchor_cap_coverage": 0.9990258304741534,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "1440.HK": "not_parsed_or_not_published",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [
+        "S06-13"
+      ],
+      "new_empty_sectors": [
+        "S06-13"
+      ],
+      "empty_sector_members": {
+        "S06-13": [
+          "1440.HK"
+        ]
+      }
+    },
+    {
+      "date": "2026-11-24",
+      "stock_count": 573,
+      "active_coverage": 0.9913494809688581,
+      "anchor_cap_coverage": 0.9990258304741534,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "1440.HK": "not_parsed_or_not_published",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [
+        "S06-13"
+      ],
+      "new_empty_sectors": [],
+      "empty_sector_members": {
+        "S06-13": [
+          "1440.HK"
+        ]
+      }
+    },
+    {
+      "date": "2026-11-25",
+      "stock_count": 573,
+      "active_coverage": 0.9913494809688581,
+      "anchor_cap_coverage": 0.9990258304741534,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "1440.HK": "not_parsed_or_not_published",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [
+        "S06-13"
+      ],
+      "new_empty_sectors": [],
+      "empty_sector_members": {
+        "S06-13": [
+          "1440.HK"
+        ]
+      }
+    },
+    {
+      "date": "2026-11-26",
+      "stock_count": 573,
+      "active_coverage": 0.9913494809688581,
+      "anchor_cap_coverage": 0.9990258304741534,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "1440.HK": "not_parsed_or_not_published",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [
+        "S06-13"
+      ],
+      "new_empty_sectors": [],
+      "empty_sector_members": {
+        "S06-13": [
+          "1440.HK"
+        ]
+      }
+    },
+    {
+      "date": "2026-11-27",
+      "stock_count": 573,
+      "active_coverage": 0.9913494809688581,
+      "anchor_cap_coverage": 0.9990258304741534,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "1440.HK": "not_parsed_or_not_published",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [
+        "S06-13"
+      ],
+      "new_empty_sectors": [],
+      "empty_sector_members": {
+        "S06-13": [
+          "1440.HK"
+        ]
+      }
+    },
+    {
+      "date": "2026-11-30",
+      "stock_count": 573,
+      "active_coverage": 0.9913494809688581,
+      "anchor_cap_coverage": 0.9990258304741534,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "1440.HK": "not_parsed_or_not_published",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [
+        "S06-13"
+      ],
+      "new_empty_sectors": [],
+      "empty_sector_members": {
+        "S06-13": [
+          "1440.HK"
+        ]
+      }
+    },
+    {
+      "date": "2026-12-01",
+      "stock_count": 573,
+      "active_coverage": 0.9913494809688581,
+      "anchor_cap_coverage": 0.9990258304741534,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "1440.HK": "not_parsed_or_not_published",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [
+        "S06-13"
+      ],
+      "new_empty_sectors": [],
+      "empty_sector_members": {
+        "S06-13": [
+          "1440.HK"
+        ]
+      }
+    }
+  ],
+  "latest_rrg_valid_sectors": 79,
+  "latest_rrg_total_sectors": 80
 }
