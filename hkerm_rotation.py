@@ -1,4 +1,4 @@
-"""HKERM V1.1: causal, transparent RRG-style sector coordinates and flexible lookbacks.
+"""HKERM V1.2 (SMA 10/30/9): causal, transparent RRG-style sector coordinates and flexible lookbacks.
 
 These are NOT the proprietary JdK / StockCharts RRG indicators. All values use
 only observations available on or before their corresponding trading dates.
@@ -10,9 +10,10 @@ import numpy as np
 import pandas as pd
 
 FIXED_HORIZONS = (1, 5, 20, 60)
-FAST_EMA = 14
-SLOW_EMA = 36
-MOMENTUM_LAG = 5
+RRG_METHOD_VERSION = "SMA10_30_9"
+SMA_FAST = 10
+SMA_SLOW = 30
+SMA_MOMENTUM = 9
 MAX_DAILY_RAW_JUMP = 0.35
 
 
@@ -29,55 +30,61 @@ def resolve_asof(requested_date, calendar) -> pd.Timestamp:
 
 
 def rrg_coordinates(sector_daily: pd.DataFrame, benchmark: pd.DataFrame) -> pd.DataFrame:
-    """Historical RS coordinates consistent with the USERM logarithmic EMA method.
+    """USERM SMA(10/30/9) on HKERM's existing chained cap-weighted returns / HSCI.
 
-    RS(t) is the chained sector daily *research-return proxy* divided by the
-    benchmark HSCI close index. The chain is reset after missing sector sessions.
-    X = 100 * exp(EMA14(log(RS)) - EMA36(log(RS)))
-    Y = 100 * X(t) / X(t-5)
-    At least 36 observations + 5 lags are required for a plotted pair.
+    RS is the sector research price index divided by HSCI; its arbitrary
+    starting scale cancels in the ratios. X = 100*SMA10(RS)/SMA30(RS),
+    Y = 100*X/SMA9(X). Full windows only; first X at observation 30,
+    first X/Y pair at observation 38. Missing observations reset the chain.
+    No sector return, membership, weight or data-source change is made here.
     """
+    columns = ['date', 'sector_id', 'x', 'y']
     b = benchmark[['date', 'close']].copy()
     b['date'] = pd.to_datetime(b['date'])
     b = b.sort_values('date').drop_duplicates('date')
+    if b.empty:
+        return pd.DataFrame(columns=columns)
+    b['close'] = pd.to_numeric(b['close'], errors='coerce').astype(float)
+    b['close'] = b['close'].where(np.isfinite(b['close']) & (b['close'] > 0))
     b['hsciret_calc'] = b['close'].pct_change(fill_method=None)
-    calendar = b[['date', 'hsciret_calc']].copy()
+    calendar = b[['date', 'close', 'hsciret_calc']].copy()
     sectors = sector_daily[['date', 'sector_id', 'ret_1']].copy()
     sectors['date'] = pd.to_datetime(sectors['date'])
-    sectors = sectors.drop_duplicates(['sector_id','date'])
+    sectors['ret_1'] = pd.to_numeric(sectors['ret_1'], errors='coerce').astype(float)
+    sectors = sectors.drop_duplicates(['sector_id', 'date'])
     result = []
     for sid, sector_part in sectors.groupby('sector_id', sort=False):
         g = calendar.merge(sector_part[['date', 'ret_1']], on='date', how='left')
         g = g.sort_values('date').reset_index(drop=True)
-        # The earliest day has no prior close *inside the published dataset*.
-        # It is a baseline, not an invented earlier return.
-        valid = g['ret_1'].notna() & (g['ret_1'] > -1) & (g['hsciret_calc'].fillna(0) > -1)
-        valid.iloc[0] = True
+        sector_valid = np.isfinite(g['ret_1']) & (g['ret_1'] > -1)
+        bench_valid = np.isfinite(g['hsciret_calc']) & (g['hsciret_calc'] > -1)
+        valid = sector_valid & bench_valid
+        # Common initial index level; no use of an out-of-bundle prior close.
+        # A genuinely missing first-day sector return is not filled.
+        valid.iloc[0] = bool(sector_valid.iloc[0] and pd.notna(g['close'].iloc[0]))
         g['x'] = np.nan
         g['y'] = np.nan
-        # Segment whenever the input is unavailable; do not bridge missing sessions.
         segment = (~valid).cumsum()
         for _, part in g[valid].groupby(segment[valid], sort=False):
-            if len(part) < SLOW_EMA + MOMENTUM_LAG:
-                continue
-            daily_sector = part['ret_1'].astype(float).copy()
-            daily_bench = part['hsciret_calc'].astype(float).copy()
-            if part.index[0] == 0:
-                daily_sector.iloc[0] = 0.0
-                daily_bench.iloc[0] = 0.0
-            # The ratio's arbitrary first level cancels out in the EMA difference.
-            log_rs = (np.log1p(daily_sector) - np.log1p(daily_bench)).cumsum()
-            fast = log_rs.ewm(span=FAST_EMA, adjust=False, min_periods=FAST_EMA).mean()
-            slow = log_rs.ewm(span=SLOW_EMA, adjust=False, min_periods=SLOW_EMA).mean()
-            x = 100.0 * np.exp(fast - slow)
-            y = 100.0 * x / x.shift(MOMENTUM_LAG)
+            rs_step = (1.0 + part['ret_1']) / (1.0 + part['hsciret_calc'])
+            # Anchor each continuous segment at 1. Scaling RS by a constant
+            # cannot affect either SMA ratio. Never bridge a missing session.
+            rs_step = rs_step.copy()
+            rs_step.iloc[0] = 1.0
+            rs = rs_step.cumprod()
+            rs = rs.where(np.isfinite(rs) & (rs > 0))
+            short = rs.rolling(SMA_FAST, min_periods=SMA_FAST).mean()
+            long = rs.rolling(SMA_SLOW, min_periods=SMA_SLOW).mean()
+            x = 100.0 * short / long.where(long > 0)
+            base = x.rolling(SMA_MOMENTUM, min_periods=SMA_MOMENTUM).mean()
+            y = 100.0 * x / base.where(base > 0)
             g.loc[part.index, 'x'] = x.to_numpy()
             g.loc[part.index, 'y'] = y.to_numpy()
         g['sector_id'] = sid
-        result.append(g[['date', 'sector_id', 'x', 'y']])
+        result.append(g[columns])
     if not result:
-        return pd.DataFrame(columns=['date','sector_id','x','y'])
-    return pd.concat(result, ignore_index=True).sort_values(['date','sector_id'])
+        return pd.DataFrame(columns=columns)
+    return pd.concat(result, ignore_index=True).sort_values(['date', 'sector_id']).reset_index(drop=True)
 
 
 def rrg_state(x, y):

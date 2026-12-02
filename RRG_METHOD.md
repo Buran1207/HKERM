@@ -1,81 +1,66 @@
-# HKERM RRG 坐标与自选观察周期说明（2026-11-05）
+# HKERM V1.2 — USERM SMA(10/30/9) 与 StockCharts 风格轮动地图
 
-## 1. 数据与 HSCI 基准
+## 1. 升级边界
 
-- 相对基准始终为 **恒生综合指数 HSCI**，从 `data/benchmark.csv` 的 `close` 获取，未替换成 HSI/HSCEI/恒生科技指数。
-- 原版 `sector_daily.csv.gz` 中的 `ret_1` 是各研究赛道当日总市值代理加权原始股价收益。逐日连乘生成研究用赛道价格指数：
+- 依据 USERM V1.5 `SMA10_30_9` 公开近似公式，替换旧对数 EMA14/36 + 5 日变化坐标。
+- 恒生综合指数 HSCI 保持为统一基准，仍从 `data/benchmark.csv` 读取，不能以 HSI 等其他指数替代。
+- 固定研究池 581 只、13 大行业、80 个细分赛道；成员关系和分类完全沿用原表。
+- 不改市值加权、股本代理、原始未复权收盘价、成交额、收益计算、数据字段、定时更新和数据源。新增个股日行情来自 HKEX Daily Quotations，HSCI 来自原 124.HSCI 指数接口。股本仍为最近已知历史市值/价格反推值；后续市值代理 = 收盘价 × 最近已知股本。
 
-  `SectorIndex[t] = SectorIndex[t-1] * (1 + sector_ret_1[t])`
+## 2. 核心公式
 
-  同时用 HSCI 每日收盘价构造 `HSCIIndex[t]`。为了避免把包外数据当作内部已知历史，最早打包日期为共同基期。当某赛道中间缺失日度收益时，新的连续片段重新进行 EMA 预热。
-- 用相对价格序列 `RS[t] = SectorIndex[t] / HSCIIndex[t]`，横纵轴只用截止日及此前数据。
-
-## 2. 横轴：相对强度趋势 X
-
-```
-L[t] = ln(RS[t])
-EMA_fast[t] = EMA(L[t], span=14, adjust=False, min_periods=14)
-EMA_slow[t] = EMA(L[t], span=36, adjust=False, min_periods=36)
-X[t] = 100 * exp(EMA_fast[t] - EMA_slow[t])
-```
-
-- `X > 100`：最近的平滑相对强度趋势高于更长周期，赛道相对于 HSCI 呈现较强趋势。
-- `X < 100`：近期相对趋势弱于更长期趋势。
-- **这是 USERM 使用的对数EMA几何比值版本**，不是直接对原始RS做算术 EMA14(RS)/EMA36(RS)，也不是 StockCharts/JdK 的授权原始公式。两者经济直觉接近，数值并不严格相同。
-
-## 3. 纵轴：最近五个交易日的相对趋势变化 Y
+原始 `sector_daily.csv.gz` 的 `ret_1` 为赛道期初市值代理加权日度原始价格收益。用原收益逐日连乘：
 
 ```
-Y[t] = 100 * X[t] / X[t-5]
+SectorIndex[t] = SectorIndex[t-1] * (1 + ret_1[t])
+RS[t] = SectorIndex[t] / HSCI_Close[t]
+X[t] = 100 * SMA(RS, 10)[t] / SMA(RS, 30)[t]
+Y[t] = 100 * X[t] / SMA(X, 9)[t]
 ```
 
-- `Y > 100`：相对趋势比五个交易日前改善。
-- `Y < 100`：相对趋势比五个交易日前减弱。
-- 100代表中性线，Y=101不代表ETF或行业绝对上涨1%，仅表示指标X相对于5日前升高1%。
-- 至少36个历史点才能形成X，且Y还需额外5个交易日，因此在打包历史前40个交易日缺少完整 RRG 坐标是**正确行为**。
+SMA 均使用含当日的完整尾随窗口，分别要求 10、30、9 个有效观测值。X 最早在第 30 个观测点有效；完整 X、Y 最早在第 38 个连续有效观测点有效。采用共同初始基期或每段归一化 RS=1，初始常数不会改变 SMA 比值。缺失赛道收益或缺失/无效 HSCI 收盘价不填充，不跨缺口连乘；新连续片段重新预热。所有数据仅使用研究日及此前可用观察值。
 
-| 位置 | 条件 | 解释 |
+### 四象限
+
+| 象限 | 条件 | 含义 |
 |---|---|---|
-| 右上（领先强化） | X≥100 且 Y≥100 | 相对趋势较强且继续改善 |
-| 右下（领先减弱） | X≥100 且 Y<100 | 相对趋势较强但动量转弱 |
-| 左上（落后改善） | X<100 且 Y≥100 | 相对趋势偏弱但正在改善 |
-| 左下（落后持续） | X<100 且 Y<100 | 相对趋势偏弱且继续恶化 |
+| Leading / 领先强化 | X≥100, Y≥100 | 近期相对趋势较强，且相对于自身近期均值改善 |
+| Weakening / 领先减弱 | X≥100, Y<100 | 相对趋势较强，动量减弱 |
+| Improving / 落后改善 | X<100, Y≥100 | 相对趋势偏弱，动量改善 |
+| Lagging / 落后持续 | X<100, Y<100 | 相对趋势偏弱，动量减弱 |
 
-四象限是**研究图表**，并非直接买卖建议；即使赛道相对HSCI变强，仍可能发生绝对跌幅。
+X/Y 是无量纲指标而非绝对收益或资金流。Y=101 表示 X 比自身最近 9 日 SMA 高 1%，不表示 5 日收益率，也不表示赛道上涨 1%。
 
-## 4. 自选观察周期与RRG的区别
+## 3. StockCharts 风格地图
 
-- **观察周期滑块：1–60个交易日，步长1。** 影响赛道相对收益、排名、广度、成分股展示和赛道深度图，**不改变**固定的RRG EMA14/EMA36/5日坐标。
-- 对 `h ∈ {1,5,20,60}`，沿用既有预计算的 `ret_h`、`excess_h`、`n_h`、`breadth_h`、`concentration_h`、`hsciret_h`，以保留旧版口径及已有早期历史收益。
-- 对其他h，使用当时实际可用 `P[t]` 与 `P[t-h]`：
+- 日线，每个点代表实际交易日；横、纵中性线均为 100。
+- 左上蓝、右上绿、右下黄、左下红的淡色背景；轨迹和最新端点以当前象限着色。终点用大圆点和赛道名称，历史节点为小圆点；鼠标悬停显示日期、坐标及名称。
+- Tail Length 默认 4（4 个历史点 + 最新点），范围 1–40。缺少连续有效坐标时缩短轨迹，不跨缺口连接。选定研究日没有坐标不显示旧坐标。
+- 默认显示当前筛选及排名前 8 个有效赛道，可自行选择任意/全部有效赛道；关闭终点标签可减少拥挤。左侧行业及最低有效股数筛选继续生效，最低股数设为 1 可纳入单股赛道。缺少有效收益或预热历史的赛道不强行绘图。
+- 上方 HSCI 最近 3 个自然月仅为展示区间；完整历史参与 SMA 计算。滚轮缩放、拖动缩放，双击还原。
+- 参照上传的 USERM V1.5 `app.py` 及 USERM 仓库 `userm/rrg.py`、`userm/ui.py` 实现。SMA10/30/9 为公开透明近似算法，不是 StockCharts 专有 JdK RS-Ratio / RS-Momentum 的精确实现。
 
-  `stock_return_i = P_i[t]/P_i[t-h] - 1`
+## 4. 观察周期与原有排名（不变）
 
-  `weight_i = (P_i[t-h] * shares_i[t-h]) / Σ(P_j[t-h] * shares_j[t-h])`
+1–60 个交易日观察周期滑块影响赛道收益、超额、排名、广度及成分股展示，RRG SMA 参数固定不变。筛选和默认显示名单可能随排名改变，但同一赛道、同一研究日的 X/Y 不变。
 
-  `sector_return_h = Σ_i(weight_i * stock_return_i)`
+1/5/20/60 个交易日使用原预计算 `ret_h`、`excess_h`、`n_h`、`breadth_h`、`concentration_h`、`hsciret_h`。其他周期使用原始收盘价和窗口期初市值代理，剔除窗口内单日原始价格变动绝对值 >35% 的异常股票；不修改这两套原始算法。
 
-  `sector_excess_h = sector_return_h - (HSCI_close[t]/HSCI_close[t-h]-1)`
+```
+stock_return_i = P_i[t] / P_i[t-h] - 1
+weight_i = (P_i[t-h] * Shares_i[t-h]) / sum(P_j[t-h] * Shares_j[t-h])
+sector_return = sum(weight_i * stock_return_i)
+sector_excess = sector_return - (HSCI_Close[t] / HSCI_Close[t-h] - 1)
+```
 
-  仅有两端有效、期初市值代理正值且观察窗内没有绝对单日原始价格跳变超过35%的股票进入计算。上涨广度为有效股票中X日涨幅为正的占比，集中度为最大期初市值权重。
-- 只使用**精确匹配的历史日期**，不前填缺失股票价格，不用未来价格填补。如果所选日期过早以致缺少h个打包交易日，非预计算周期会显示缺值。
+广度和集中度口径、研究日历及 TradingView 个股链接均保留。周末/假日回到此前最近交易日。固定研究池回看历史，不等于历史实际成分；原始未复权价格和股本代理仍有公司行动与股本变化风险。
 
-## 5. 研究日期选择
+## 5. 运行与验证
 
-- 日期范围自动计算为打包的 `sector_daily` 与 HSCI `benchmark.csv` 的共同交易日期：目前 `2026-06-25` 至 `2026-11-02`。
-- 使用 Streamlit 日期日历选择器；周末/假日取**此前最近交易日**，不会回退到之后的交易日。
-- 即使选择最早的2026-06-25，页面仍可显示存在的基本行情、预计算收益以及个股信息，只是 RRG 不会生成缺少历史支持的点。
+`app.py` 在加载时基于当前数据计算完整 SMA 历史，方法版本加入 RRG 缓存键；数据缓存继续依据五个原始数据文件的修改时间更新。`update_hk_data.py` 无须改变，仍使用同一 `rrg_coordinates` 函数签名验证新数据。既有清单中上次运行的 RRG 数量统计会在下次实际写入数据时刷新，不影响网页当前坐标。
 
-## 6. 与StockCharts的关系
-
-StockCharts 对官方 Relative Rotation Graph 的公开解释是：横轴为 JdK RS-Ratio，纵轴为 JdK RS-Momentum，两轴都围绕100；RRG轨迹长度可以调节，基准可以选HSCI等市场指数。官方指标有专有计算细节，本程序使用上述完全公开、可重现的 EMA 近似，与USERM同步，但**不能声称计算结果与 StockCharts JdK 数值完全相同**。
+本包为覆盖式增量更新，不能使用旧数据覆盖线上 `data/`。原工作流及数据源不变。真实生产网页、最新在线数据完整执行仍需部署后验收。
 
 参考：
-
 - [StockCharts RRG Charts](https://help.stockcharts.com/charts-and-tools/other-charting-tools/rrg-charts)
-- [StockCharts ChartSchool: Relative Rotation Graphs](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-types/relative-rotation-graphs-rrg-charts)
-- [StockCharts ChartSchool: RRG Relative Strength](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/rrg-relative-strength)
-
-## 7. 风险与历史解释
-
-固定2026-10-09 HSCI成分股集合用于回溯，属于固定研究股票池，不是历史真实指数成分。行业交易收益未复权、历史日成分股分类非逐日点时；如遇拆股、分红、换手或者极端行情，原始行情和衍生的轮动代理可能出现误差。此图不表示实际资金净流入，研究日期也不能用来模拟已经知道未来信息的下单策略。
+- [StockCharts Relative Rotation Graphs](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-types/relative-rotation-graphs-rrg-charts)

@@ -7,7 +7,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
-from hkerm_rotation import (resolve_asof, rrg_coordinates, rrg_state,
+from hkerm_rotation import (resolve_asof, rrg_coordinates, rrg_state, RRG_METHOD_VERSION,
                             sector_horizon_snapshot, stock_period_returns, sector_horizon_history)
 
 BASE=Path(__file__).resolve().parent
@@ -64,7 +64,7 @@ _TRANSLATIONS={
  '数据质量摘要':'Data quality summary','母池股票数':'Universe stocks','现有细分赛道':'Subindustries','网页可选日期':'Available dates',
  'HSCI':'HSCI','排名':'Rank','一级行业':'Industry','细分赛道':'Subindustry','状态':'State',
  '有效股数':'Valid stocks','上涨广度':'Positive breadth','最大市值权重':'Largest-stock cap weight',
- '超额日变化':'Daily excess change', 'RRG相对趋势 X':'RRG relative trend X', 'RRG相对动量 Y':'RRG relative momentum Y', '历史不足':'Insufficient history', '所选日非交易日，已自动回退至':'Non-trading day: reverted to', 'RRG需要至少36个交易日趋势数据及额外5日动量历史；选定日期暂不满足。':'RRG needs at least 36 sessions for trend plus 5 additional sessions for momentum; insufficient as-of history.', '历史曲线展示RRG相对趋势X与5日动量Y；自选周期收益使用当前日期重新计算。':'This historical chart shows RRG X and 5-session Y; the selected-period return is calculated at the research date.','总市值代理(亿)':'Cap proxy (HKD 100m)','成交额(百万)':'Turnover (HKD m)',
+ '超额日变化':'Daily excess change', 'RRG相对趋势 X':'RRG relative trend X', 'RRG相对动量 Y':'RRG relative momentum Y', '历史不足':'Insufficient history', '所选日非交易日，已自动回退至':'Non-trading day: reverted to', 'RRG需要至少连续38个有效观测点；选定日期暂不满足。':'RRG needs at least 38 consecutive valid observations; insufficient as-of history.', '历史曲线展示RRG相对趋势X与SMA9动量Y；自选周期收益使用当前日期重新计算。':'This historical chart shows RRG X and SMA9 momentum Y; the selected-period return is calculated at the research date.','总市值代理(亿)':'Cap proxy (HKD 100m)','成交额(百万)':'Turnover (HKD m)',
  '股票代码':'Ticker','公司名称':'Company','分类核验':'Mapping review','名称':'Name','股票':'Ticker',
  '代码':'Ticker','收盘价':'Close','分类来源':'Mapping source','核验状态':'Review status',
  '市值代理_亿':'Cap proxy (HKD 100m)','总市值代理(亿)':'Cap proxy (HKD 100m)',
@@ -85,10 +85,8 @@ _TRANSLATIONS={
  '打开图表 ↗':'Open chart ↗','TradingView ↗':'TradingView ↗',
 }
 _TRANSLATIONS['口径：赛道X日收益＝窗口期初总市值代理（收盘价×总股本）加权个股X日原始价格收益；赛道X日超额＝赛道X日收益－恒生综指同期收益。未复权，极端原始价格跳变窗口已过滤。']='Method: X-day sector return is weighted by start-of-window market-cap proxy (close × total shares); sector excess equals sector return minus the corresponding HSCI return. Unadjusted prices; extreme raw-price jump windows are excluded.'
-_TRANSLATIONS['四象限采用USERM一致的公开近似定义：RS＝赛道日收益连乘构造的相对价格÷HSCI；X＝100×exp(EMA14(ln RS)－EMA36(ln RS))；Y＝100×X÷5个交易日前的X。以100为中性线；不是StockCharts专有JdK指标。']='RRG-style coordinates use USERM’s public approximation: RS = chained sector daily-return proxy / HSCI; X = 100 × exp(EMA14(log RS) − EMA36(log RS)); Y = 100 × X / X from five sessions earlier. Both center at 100. These are not proprietary JdK indicators.'
 _TRANSLATIONS['无需跳转页面：选择任意赛道，立即查看其中所有股票及市值排序。行业筛选与研究日期同步生效。']='Select a sector to view its stocks and cap-proxy ranking without leaving this page. Industry and date filters apply.'
 _TRANSLATIONS['强势≠资金净流入。成交量、价格及南向持仓属于不同证据；当前数据尚未纳入南向资金或业绩催化。']='Relative strength does not imply net capital inflow. Volume, price and Southbound holdings are distinct evidence. Southbound flows and earnings catalysts are not included.'
-_TRANSLATIONS['箭头方向＝较早交易日 → 较晚交易日；空心圆为起点，菱形为终点。横轴为RRG相对趋势X，纵轴为5日RRG相对动量Y，均以100为中性线。']='Arrows point from earlier to later sessions; an open circle shows the start and a diamond shows the end. X is RRG-style relative trend; Y is five-session RRG momentum; both center at 100.'
 _TRANSLATIONS['最多显示按市值排序前25只；完整名单可在「市场总览」的赛道速览查看。']='Displays up to 25 largest stocks; the full constituent list is on Market overview.'
 _TRANSLATIONS['用途：按照股票、行业、指数成员资格过滤581股，然后选中单只股票查看具体价格、收益和历史走势。所有筛选和图表随左侧研究日期变化。']='Filter 581 stocks by ticker, industry and index membership; select a stock for prices, returns and history. All views follow the research date.'
 _TRANSLATIONS['该页采用研究用固定成分股分类；个别公司分类仍未按年报全部核验。龙头高度集中时，赛道走势可能主要代表单只股票。']='Sector classifications use a fixed research universe. Some company mappings remain provisional. Highly concentrated sectors may track a single large stock.'
@@ -153,10 +151,10 @@ if calendar.empty:
  st.error('No common sector/HSCI trading dates in data.');st.stop()
 
 @st.cache_data(show_spinner=False)
-def cached_rrg(sector_data,benchmark_data):
+def cached_rrg(sector_data,benchmark_data,method_version):
  return rrg_coordinates(sector_data,benchmark_data)
 
-rrg=cached_rrg(sectors[['date','sector_id','ret_1']],bench[['date','close']])
+rrg=cached_rrg(sectors[['date','sector_id','ret_1']],bench[['date','close']],RRG_METHOD_VERSION)
 with st.sidebar:
  st.markdown(T('### HKERM'))
  st.caption(T('HONG KONG EQUITY ROTATION MONITOR'))
@@ -167,8 +165,8 @@ with st.sidebar:
                          max_value=calendar[-1].date(),
                          format='YYYY-MM-DD')
  horizon=st.slider(T('观察周期'),min_value=1,max_value=60,value=5,step=1,
-                   help=('Number of trading sessions for performance ranking. RRG EMA14/36 and 5-session momentum are independent of this setting.' if EN
-                         else '收益排行榜观察窗口（交易日）；RRG的EMA14/36与5日动量固定，不受此滑块影响。'))
+                   help=('Number of trading sessions for performance ranking. RRG SMA(10/30/9) are independent of this setting.' if EN
+                         else '收益排行榜观察窗口（交易日）；RRG的SMA(10/30/9)固定，不受此滑块影响。'))
  industry_choice=st.selectbox(T('研究行业'),[T('全部行业')]+sorted(tax.industry.dropna().unique().tolist()))
  min_n=st.slider(T('赛道最低有效股票数'),1,10,3)
  st.divider()
@@ -225,6 +223,83 @@ def linked_stock_table(table, code_column, label='TradingView ↗'):
 def figstyle(fig,height=420):
  fig.update_layout(template='plotly_white',height=height,margin=dict(l=10,r=20,t=32,b=20),font=dict(family='Arial, sans-serif',size=12,color='#20334a'),paper_bgcolor='#ffffff',plot_bgcolor='#ffffff',hoverlabel=dict(bgcolor='white'),legend=dict(orientation='h',y=1.12,x=0))
  return fig
+
+def contiguous_tail(rrg, sid, asof, tail_length):
+    """Latest point plus up to N prior sessions; never connect across a gap."""
+    track = rrg.loc[(rrg.sector_id == sid) & (rrg.date <= pd.Timestamp(asof)),
+                    ['date','x','y']].sort_values('date').tail(int(tail_length)+1)
+    if track.empty or track.date.iloc[-1] != pd.Timestamp(asof):
+        return track.iloc[0:0]
+    valid = np.isfinite(track.x.to_numpy()) & np.isfinite(track.y.to_numpy())
+    if not valid[-1]:
+        return track.iloc[0:0]
+    gaps = np.flatnonzero(~valid)
+    return track.iloc[int(gaps[-1])+1:] if len(gaps) else track
+
+
+def rotation_map(current, history, asof, tail_length=4, english=False, show_labels=True):
+    """StockCharts-style tinted quadrants and current-quadrant-colored trails.
+
+    Same visual grammar as USERM; no proprietary JdK data or implementation.
+    """
+    colors = {'领先强化':'#21845f', '落后改善':'#2767d0',
+              '领先减弱':'#ca9327', '落后持续':'#df4039'}
+    backgrounds = {'领先强化':'rgba(69,167,92,0.19)', '落后改善':'rgba(64,90,213,0.17)',
+                   '领先减弱':'rgba(235,188,72,0.18)', '落后持续':'rgba(242,87,89,0.17)'}
+    names = {'领先强化':'Leading', '落后改善':'Improving',
+             '领先减弱':'Weakening', '落后持续':'Lagging'}
+    valid = current.loc[np.isfinite(current.rrg_x) & np.isfinite(current.rrg_y)].copy()
+    tracks = {sid:contiguous_tail(history,sid,asof,tail_length) for sid in valid.sector_id}
+    values = [valid[['rrg_x','rrg_y']].rename(columns={'rrg_x':'x','rrg_y':'y'})]
+    values += [t[['x','y']] for t in tracks.values() if not t.empty]
+    data = pd.concat(values,ignore_index=True).dropna()
+    fig = go.Figure()
+    if data.empty:
+        return figstyle(fig,610)
+    xmin,xmax = min(98.5,float(data.x.min())),max(101.5,float(data.x.max()))
+    ymin,ymax = min(99.5,float(data.y.min())),max(100.5,float(data.y.max()))
+    dx,dy = max(.6,(xmax-xmin)*.08),max(.2,(ymax-ymin)*.12)
+    xmin,xmax,ymin,ymax = xmin-dx,xmax+dx,ymin-dy,ymax+dy
+    for q,x0,x1,y0,y1 in [('落后改善',xmin,100,100,ymax),('领先强化',100,xmax,100,ymax),
+                          ('落后持续',xmin,100,ymin,100),('领先减弱',100,xmax,ymin,100)]:
+        fig.add_shape(type='rect',x0=x0,x1=x1,y0=y0,y1=y1,line=dict(width=0),
+                      fillcolor=backgrounds[q],layer='below')
+    fig.add_hline(y=100,line_width=1.3,line_color='#333d48')
+    fig.add_vline(x=100,line_width=1.3,line_color='#333d48')
+    for q,xx,yy,anchor in [('落后改善',xmin+dx*.5,ymax-dy*.5,'left'),
+                           ('领先强化',xmax-dx*.5,ymax-dy*.5,'right'),
+                           ('落后持续',xmin+dx*.5,ymin+dy*.5,'left'),
+                           ('领先减弱',xmax-dx*.5,ymin+dy*.5,'right')]:
+        label=names[q] if english else f'{names[q]} · {q}'
+        fig.add_annotation(x=xx,y=yy,text=f'<b>{label}</b>',showarrow=False,xanchor=anchor,
+                           font=dict(color=colors[q],size=15))
+    for row in valid.itertuples(index=False):
+        sid,name=row.sector_id,row.sector
+        state=rrg_state(row.rrg_x,row.rrg_y)
+        color=colors[state]
+        track=tracks[sid]
+        label=str(name)
+        # A whole trail is colored by its endpoint's quadrant, as in USERM.
+        if len(track)>1:
+            fig.add_trace(go.Scatter(x=track.x,y=track.y,mode='lines+markers',
+                name=label,legendgroup=str(sid),showlegend=False,connectgaps=False,
+                line=dict(color=color,width=2.5),marker=dict(color=color,size=5),
+                customdata=track.date.dt.strftime('%Y-%m-%d'),
+                hovertemplate=label+'<br>%{customdata}<br>X %{x:.3f}<br>Y %{y:.3f}<extra></extra>'))
+        fig.add_trace(go.Scatter(x=[row.rrg_x],y=[row.rrg_y],
+            mode='markers+text' if show_labels else 'markers',text=[label],
+            textposition='middle right',textfont=dict(size=11,color='#20334a'),
+            name=label,legendgroup=str(sid),showlegend=False,
+            marker=dict(size=12,color=color,line=dict(width=1,color='white')),
+            customdata=[[str(sid),pd.Timestamp(asof).strftime('%Y-%m-%d'),names[state]]],
+            hovertemplate='<b>'+label+'</b> · %{customdata[0]}<br>%{customdata[1]} · %{customdata[2]}<br>X %{x:.3f}<br>Y %{y:.3f}<extra></extra>'))
+    fig.update_xaxes(title_text='RS-Ratio (SMA 10/30)' if english else 'RS-Ratio · 相对趋势 X（SMA 10/30）',
+                     range=[xmin,xmax],tickformat='.2f',gridcolor='rgba(255,255,255,.65)',zeroline=False)
+    fig.update_yaxes(title_text='RS-Momentum (SMA 9)' if english else 'RS-Momentum · 相对动量 Y（SMA 9）',
+                     range=[ymin,ymax],tickformat='.2f',gridcolor='rgba(255,255,255,.65)',zeroline=False)
+    fig.update_layout(hovermode='closest',dragmode='zoom',showlegend=False)
+    return figstyle(fig,610)
+
 
 def view_table(df,columns=None):
  st.dataframe(df if columns is None else df[columns],use_container_width=True,hide_index=True,height=min(650,80+len(df)*35))
@@ -318,68 +393,51 @@ with tabs[0]:
  st.download_button(T('下载当前日期赛道排名 CSV'),frame.to_csv(index=False).encode('utf-8-sig'),file_name=f'HKERM_sector_{selected}_{horizon}D.csv',mime='text/csv')
 
 with tabs[1]:
- st.markdown(T('### 相对强度 × 边际动量'))
- st.caption(T('四象限采用USERM一致的公开近似定义：RS＝赛道日收益连乘构造的相对价格÷HSCI；X＝100×exp(EMA14(ln RS)－EMA36(ln RS))；Y＝100×X÷5个交易日前的X。以100为中性线；不是StockCharts专有JdK指标。'))
+ st.markdown('### Relative Rotation Graph' if EN else '### Relative Rotation Graph · 赛道轮动地图')
+ st.caption('HSCI benchmark · Daily · SMA(10/30/9) · StockCharts-style, not proprietary JdK' if EN else '恒生综合指数 HSCI · 日线 · SMA(10/30/9) · StockCharts 风格（非官方 JdK）')
+ # Three calendar months for the benchmark preview only. Full history feeds SMA.
+ preview=bench.loc[(bench.date<=asof)&(bench.date>=asof-pd.DateOffset(months=3)),['date','close']].sort_values('date')
+ if not preview.empty:
+  small=go.Figure(go.Scatter(x=preview.date,y=preview.close,mode='lines',name='HSCI',line=dict(color='#263e56',width=2),hovertemplate='%{x|%Y-%m-%d}<br>HSCI %{y:,.2f}<extra></extra>'))
+  small.update_layout(title='HSCI · 3-month display' if EN else 'HSCI · 最近3个月展示',showlegend=False)
+  st.plotly_chart(figstyle(small,190),use_container_width=True,key='hkerm_hsci_preview')
  if len(frame):
-  f=frame.dropna(subset=['rrg_x','rrg_y']).copy()
-  if len(f):
-   f['display_state']=display_states(f['state'])
-   fig=px.scatter(f,x='rrg_x',y='rrg_y',size=num,color='display_state',hover_name='sector',
-       hover_data=['industry',num,con],size_max=29,
-       color_discrete_map={T('领先强化'):'#168c78',T('领先减弱'):'#d5a453',
-                           T('落后改善'):'#3e79ae',T('落后持续'):'#d65c61'})
-   fig.add_hline(y=100,line_color='#b8c8d5',line_width=1)
-   fig.add_vline(x=100,line_color='#b8c8d5',line_width=1)
-   fig.update_xaxes(title=T('RRG相对趋势 X'),tickformat='.2f')
-   fig.update_yaxes(title=T('RRG相对动量 Y'),tickformat='.2f')
-   st.plotly_chart(figstyle(fig,590),use_container_width=True)
-  else:
-   st.info(T('RRG需要至少36个交易日趋势数据及额外5日动量历史；选定日期暂不满足。'))
-  st.markdown(T('### 历史轮动轨迹'))
+  valid=frame.loc[np.isfinite(frame.rrg_x)&np.isfinite(frame.rrg_y)].copy()
   ids=frame.sector_id.tolist();labels=dict(zip(frame.sector_id,frame.sector))
-  chosen=st.multiselect(T('选择赛道查看轨迹'),options=ids,default=ids[:4],format_func=lambda x:labels.get(x,x),max_selections=8)
-  days=st.slider(T('轨迹长度（交易日）'),3,25,10)
-  # A standalone history chart, with real arrowheads oriented from earlier to later days.
-  trail_fig=go.Figure()
-  palette=px.colors.qualitative.Safe
-  count=0
-  for idx,sid in enumerate(chosen):
-   hist=rrg[(rrg.sector_id==sid)&(rrg.date<=asof)].sort_values('date').dropna(subset=['x','y']).tail(days+1)
-   if len(hist)<2:continue
-   x=hist['x'].to_numpy(dtype=float);y=hist['y'].to_numpy(dtype=float)
-   color=palette[idx % len(palette)]
-   dates_h=hist.date.dt.strftime('%Y-%m-%d').tolist()
-   trail_fig.add_trace(go.Scatter(x=x,y=y,mode='lines+markers',
-       line=dict(width=2.6,color=color),marker=dict(size=6,color=color),
-       name=labels.get(sid,sid),customdata=dates_h,
-       hovertemplate='%{customdata}<br>RRG X %{x:.3f}<br>RRG Y %{y:.3f}<extra>'+labels.get(sid,sid)+'</extra>'))
-   # Arrowheads at selected segments, including the final segment. Avoid zero-length arrows.
-   stride=max(1,(len(x)-1)//5)
-   positions=sorted(set(list(range(stride,len(x),stride))+[len(x)-1]))
-   for j in positions:
-    if abs(x[j]-x[j-1])+abs(y[j]-y[j-1])<1e-12:continue
-    trail_fig.add_annotation(x=float(x[j]),y=float(y[j]),ax=float(x[j-1]),ay=float(y[j-1]),
-      xref='x',yref='y',axref='x',ayref='y',showarrow=True,
-      arrowhead=3,arrowsize=1.1,arrowwidth=2,arrowcolor=color,opacity=.9)
-   trail_fig.add_trace(go.Scatter(x=[x[0]],y=[y[0]],mode='markers',
-       marker=dict(symbol='circle-open',size=13,color=color,line=dict(width=2,color=color)),
-       showlegend=False,hovertemplate='起点 '+dates_h[0]+'<extra></extra>'))
-   trail_fig.add_trace(go.Scatter(x=[x[-1]],y=[y[-1]],mode='markers+text',
-       marker=dict(symbol='diamond',size=11,color=color),text=['终点'],textposition='top center',
-       showlegend=False,hovertemplate='终点 '+dates_h[-1]+'<extra></extra>'))
-   count+=1
-  trail_fig.add_hline(y=100,line_color='#becbd8',line_width=1)
-  trail_fig.add_vline(x=100,line_color='#becbd8',line_width=1)
-  trail_fig.update_xaxes(title=T('RRG相对趋势 X'),tickformat='.2f')
-  trail_fig.update_yaxes(title=T('RRG相对动量 Y'),tickformat='.2f')
-  st.caption(T('箭头方向＝较早交易日 → 较晚交易日；空心圆为起点，菱形为终点。横轴为RRG相对趋势X，纵轴为5日RRG相对动量Y，均以100为中性线。'))
-  if count:st.plotly_chart(figstyle(trail_fig,580),use_container_width=True,key='trails')
-  else:st.info(T('所选赛道在此日期缺少足够的连续轨迹记录。'))
+  available=valid.sector_id.tolist()
+  if available:
+   c1,c2=st.columns([2.2,1])
+   with c1:
+    chosen=st.multiselect('Sectors / 赛道' if EN else '选择显示赛道',options=available,
+       default=available[:8],format_func=lambda v:f'{labels.get(v,v)} ({v})',key='hkerm_sma_sectors',
+       help='Default: top 8 under current ranking/filter. Select any/all eligible sectors.' if EN else '默认展示当前筛选及收益排名前8个有效赛道；可自行选择任意或全部有效赛道。')
+   with c2:
+    days=st.slider('Tail Length (prior sessions)' if EN else 'Tail Length · 前序交易日',min_value=1,max_value=40,value=4,step=1,key='hkerm_sma_tail')
+   show_labels=st.checkbox('Show endpoint labels' if EN else '显示终点赛道名称',value=True,key='hkerm_sma_labels')
+   current=valid[valid.sector_id.isin(chosen)].copy()
+   if not current.empty:
+    chart=rotation_map(current,rrg,asof,days,EN,show_labels)
+    st.plotly_chart(chart,use_container_width=True,key='hkerm_sma_rotation',config={'displaylogo':False,'scrollZoom':True})
+    st.caption(('Tail '+str(days)+' = up to '+str(days)+' prior trading-session points + current point. Color follows the current quadrant. Missing dates break the trail; display settings do not alter SMA.' if EN else f'Tail {days}＝最多{days}个历史交易日节点＋最新点；整条轨迹颜色取当前象限。缺失日期断开，不跨缺口连线；尾长及3个月展示窗口均不影响SMA计算。'))
+    table=current[['rank','sector_id','sector','state','rrg_x','rrg_y',ret,ex]].copy()
+    table['state']=display_states(table['state'])
+    table['rrg_x']=table.rrg_x.round(3);table['rrg_y']=table.rrg_y.round(3)
+    table[ret]=(table[ret]*100).round(2);table[ex]=(table[ex]*100).round(2)
+    table=table.rename(columns={'rank':T('排名'),'sector_id':'ID','sector':T('细分赛道'),'state':T('状态'),'rrg_x':'RS-Ratio (X)','rrg_y':'RS-Momentum (Y)',ret:T(f'{horizon}D赛道收益')+' (%)',ex:T(f'{horizon}D超额vs HSCI')+' (%)'})
+    view_table(table)
+   else:
+    st.info('Select at least one sector.' if EN else '请选择至少一个赛道。')
+  else:
+   st.info('No valid SMA coordinate pair under the current filters; 38 consecutive valid observations are required.' if EN else '当前筛选下没有有效SMA坐标；完整坐标至少需要连续38个有效观测点。')
+  st.caption((f'{len(available)}/{len(frame)} qualifying sectors have a valid coordinate pair on {selected}.' if EN else f'{selected}：当前筛选的{len(frame)}个赛道中，{len(available)}个具有完整坐标。'))
   st.markdown(T('#### 赛道成分股'))
   quick_sid=st.selectbox(T('查看地图赛道成分股'),ids,format_func=lambda x:labels.get(x,x),key='rotation_quick_sector')
   linked_stock_table(sector_constituents(quick_sid,asof,limit=25),'股票代码')
   st.caption(T('最多显示按市值排序前25只；完整名单可在「市场总览」的赛道速览查看。'))
+ else:
+  st.info('No qualifying sectors; adjust the sidebar filters.' if EN else '当前没有符合条件的赛道，请调整左侧筛选条件。')
  description()
+
 
 with tabs[2]:
  options=frame.sector_id.tolist()
@@ -456,23 +514,23 @@ with tabs[4]:
 
 **历史前视**：以当前赛道分类回看历史；仅供研究，不用于OOS调参。""")
  st.markdown(T('#### 核心公式'))
- st.markdown(('**Research dates:** Pick any calendar date in the bundled range; non-trading days resolve to the preceding trading day. The first 36+5 sessions do not have sufficient history to show the RRG coordinates.' if EN else '**研究日历**：可选择打包行情起止区间内的任意日历日；非交易日取此前最近一个交易日。数据前36+5个交易日不足以形成有效RRG坐标，保持空值。'))
+ st.markdown(('**Research dates:** Pick any calendar date in the bundled range; non-trading days resolve to the preceding trading day. A complete coordinate pair needs 38 consecutive valid observations; the first 37 observations cannot show a pair.' if EN else '**研究日历**：可选择打包行情起止区间内的任意日历日；非交易日取此前最近一个交易日。至少连续38个有效观测点才能形成完整RRG坐标，前37个观测点不绘制完整坐标。'))
  st.latex(r'RS_t = I_{sector,t}/I_{HSCI,t}')
- st.latex(r'X_t = 100\exp(EMA_{14}(\ln RS)_t-EMA_{36}(\ln RS)_t)')
- st.latex(r'Y_t = 100\, X_t/X_{t-5}')
- st.markdown(('X and Y are USERM-compatible public EMA approximations of RRG-style positioning, **not** the proprietary JdK indicators. The sector proxy index chains the original daily cap-weighted sector returns. The selected 1–60-session performance window does not alter the RRG formula.' if EN else 'X、Y采用与USERM一致的对数EMA近似坐标，**不是**StockCharts专有JdK公式。赛道研究价格由原有日度市值加权收益逐日连乘得到。1–60日观察周期只影响收益表及排名，不改变RRG坐标。'))
+ st.latex(r'X_t = 100\,\frac{SMA_{10}(RS)_t}{SMA_{30}(RS)_t}')
+ st.latex(r'Y_t = 100\,\frac{X_t}{SMA_9(X)_t}')
+ st.markdown(('X and Y are USERM-compatible public SMA(10/30/9) approximations of RRG-style positioning, **not** the proprietary JdK indicators. The sector proxy index chains the original daily cap-weighted sector returns. The selected 1–60-session performance window does not alter the RRG formula.' if EN else 'X、Y采用与USERM一致的SMA(10/30/9)近似坐标，**不是**StockCharts专有JdK公式。赛道研究价格由原有日度市值加权收益逐日连乘得到。1–60日观察周期只影响收益表及排名，不改变RRG坐标。'))
 
  st.latex(r'R_{i,t}^{(X)}=P_{i,t}/P_{i,t-X}-1')
  st.latex(r'w_{i,t-X}=\\frac{P_{i,t-X}\\times Shares_{i,t-X}}{\\sum_j P_{j,t-X}\\times Shares_{j,t-X}}'.replace('\\\\','\\'))
  st.latex(r'R_{sector,t}^{(X)}=\\sum_i w_{i,t-X}R_{i,t}^{(X)}'.replace('\\\\','\\'))
  st.latex(r'Excess_{sector,t}^{(X)}=R_{sector,t}^{(X)}-R_{HSCI,t}^{(X)}')
- st.markdown("""**RRG momentum:** 100 times today's RRG X divided by its value five sessions earlier. The center line is 100.
+ st.markdown("""**RRG momentum:** 100 times today's RRG X divided by its trailing 9-session simple moving average. The center line is 100.
 
 **Positive breadth:** Share of valid stocks with positive X-day price return.
 
 **Largest stock weight:** Highest starting-window market-cap-proxy weight in the sector.
 
-**No inferred flows:** Volume is not equated with net capital inflow; Southbound flows and earnings catalysts are not independently verified.""" if EN else """**RRG相对动量**：当日RRG横轴X ÷ 五个交易日前的X ×100；100为中性线。
+**No inferred flows:** Volume is not equated with net capital inflow; Southbound flows and earnings catalysts are not independently verified.""" if EN else """**RRG相对动量**：当日RRG横轴X ÷ 最近9个交易日X的简单移动平均 ×100；100为中性线。
 
 **上涨广度**：当前X日收益大于0的有效股票数 / 有效股票总数。
 
@@ -481,8 +539,8 @@ with tabs[4]:
 **研究页面不显示南向净流入或基本面催化**：当前材料不足以核实这些字段。不会将成交量解释为实际资金流入。""")
  st.markdown(('**Flexible lookback:** 1/5/20/60-session returns reuse the bundled original calculated columns. Other 1–60-session returns are recalculated using observed raw closes and start-of-window capitalization weights, with >35% raw single-session jump filtering. Early dates without enough bundled history show missing returns instead of made-up values.' if EN else '**自选观察周期**：1、5、20、60交易日沿用原始预计算字段；其他1–60日周期使用打包股票原始收盘价和期初市值代理重新加权计算，并过滤窗口内日涨跌绝对值超过35%的异常跳变。最早日期若缺少窗口数据，收益显示为空，不补造历史。'))
  st.markdown(T('#### 数据来源'))
- st.write(T('上传的港股原始日行情 data.zip；2026年10月9日四个恒生指数成分股CSV；HKERM统一研究工作簿20260902（赛道及分类）'))
+ st.write('HKEX Daily Quotations for new stock EOD data; HSCI remains Eastmoney 124.HSCI. Market cap proxy = close × last known inferred shares. Original historical data and fixed taxonomy retained.' if EN else '新增个股收盘行情：港交所每日公开报价报告；HSCI仍沿用东方财富124.HSCI。市值代理＝收盘价×最近已知反推股本。原有历史行情、赛道及分类不变。')
  st.markdown(T('#### 数据质量摘要'))
  qa1,qa2,qa3=st.columns(3)
  qa1.metric(T('母池股票数'),len(master));qa2.metric(T('现有细分赛道'),len(tax));qa3.metric(T('网页可选日期'),len(calendar))
- st.info(T('若后续重新生成数据，只需保持 data/ 中CSV结构一致并更新仓库；当前版本不连接iFinD、不调用量化模型、不修改本地训练数据。'))
+ st.info('Data are updated by the existing daily GitHub Actions job; the RRG is calculated on page load from the stored EOD snapshot.' if EN else '沿用现有GitHub Actions日度自动更新；网页基于已存储的收盘行情实时计算RRG坐标。')
