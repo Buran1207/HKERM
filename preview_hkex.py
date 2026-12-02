@@ -61,9 +61,11 @@ def fetch(day,wanted):
     return parse(raw,wanted)
 
 s,q,b,m,t=hk.read_inputs(Path('.'))
-last=b.date.max(); sessions=hk.expected_sessions(last,datetime.now(hk.HK))
+now=datetime.now(hk.HK)
+last=b.date.max(); sessions=hk.expected_sessions(last,now)
 if not len(sessions): raise RuntimeError('No missing dates to validate')
 target=sessions[-1]
+requested_target=target
 keys={hk.canonical(c):c for c in m.code}
 assert len(keys)==len(m)
 print(f'Full-universe preview: {len(keys)} securities; {len(sessions)} missing sessions; {last.date()} to {target.date()}')
@@ -86,7 +88,16 @@ last_rows=s.sort_values('date').drop_duplicates('code',keep='last').set_index('c
 shares=last_rows.cap/last_rows.close
 quotes_by_day = {}
 for day in sessions:
-    got=fetch(day,keys)
+    try:
+        got=fetch(day,keys)
+    except requests.HTTPError as exc:
+        # A same-day report can be published after the market closes.
+        # Never skip a historical gap or suppress any other HTTP error.
+        if (exc.response is not None and exc.response.status_code == 404
+                and day == requested_target and day.date() == now.date()):
+            print(f'PENDING REPORT: {day.date()} returned HTTP 404; validating the contiguous available history instead.', flush=True)
+            break
+        raise
     got['cap']=got.close*got.code.map(shares)
     got=got[got.cap.notna()&(got.cap>0)].copy()
     covered=anchor.index.intersection(got.code)
@@ -94,9 +105,17 @@ for day in sessions:
     print(f'{day.date()}: count={len(got)}; coverage={coverage:.2%}; anchor cap coverage={cap_coverage:.2%}; cap inputs are PROXIES only',flush=True)
     if coverage<.97 or cap_coverage<.97: raise RuntimeError('Insufficient coverage; production untouched')
     quotes_by_day[day]=got
-print('HKEX STOCK CHECK PASS: all missing sessions validated for price/turnover coverage; cap proxy only.',flush=True)
+if not quotes_by_day:
+    raise RuntimeError('Latest report pending; no new published session to validate. No production changes.')
+sessions=pd.DatetimeIndex(list(quotes_by_day))
+target=sessions[-1]
+assert list(sessions)==list(hk.expected_sessions(last,now)[:len(sessions)]), 'Non-contiguous historical sessions'
+print(f'HKEX STOCK CHECK PASS: {len(sessions)} contiguous sessions through {target.date()}; requested {requested_target.date()}; cap proxy only.',flush=True)
+if target != requested_target:
+    print(f'PENDING: {requested_target.date()} not validated; do not report it as updated.',flush=True)
 # Use Eastmoney for HSCI alone in the isolated preview, not as a fallback
 # for any individual stock. No stock-level Eastmoney requests.
+print('Starting HSCI benchmark validation; stock report validation is already complete.',flush=True)
 idx=hk.history('124.HSCI',last,target)
 assert set(idx.date)==set([last,*sessions]), 'HSCI history incomplete'
 assert np.isclose(idx.loc[idx.date==last,'close'].iloc[0],b.loc[b.date==last,'close'].iloc[0],rtol=0,atol=.05), 'HSCI anchor mismatch'
@@ -109,5 +128,5 @@ for day in sessions:
 assert set(s.date)==set(q.date)==set(b.date)
 print(f'Validated {len(sessions)} missing sessions through {target.date()}; cap proxy only; no production tables written.')
 with open(__import__('os').environ['GITHUB_STEP_SUMMARY'],'a') as f:
-    f.write(f'## HKEX preview\n\nPrice/turnover overlap and daily coverage checks passed through {target.date()}. HSCI obtained separately. **All added cap values use historical share proxies, not verified daily shares. Production not approved or modified.**\n')
+    f.write(f'## HKEX preview\n\nRequested session: {requested_target.date()}; actual validated session: {target.date()}. Price/turnover overlap and daily coverage checks passed through {target.date()}. Any later session is pending and not validated. HSCI obtained separately. **All added cap values use historical share proxies, not verified daily shares. Production not approved or modified.**\n')
 print("HKERM_PREVIEW_COMPLETE_V4", flush=True)
