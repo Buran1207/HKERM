@@ -19,7 +19,7 @@ GROUPS = {
  'S12': [('电池与储能','01 02'),('光伏与环保低碳','03 05 06')],
  'S13': [('综合控股与贸易','01 02')],
 }
-GROUP_VERSION='medium_v1'
+GROUP_VERSION='research42_v1_4'
 
 def crosswalk(tax):
     rows=[]
@@ -42,7 +42,7 @@ def research_view(prices,master,tax,benchmark):
     x=crosswalk(tax)
     m=master.merge(x[['sector_id','group_id','group_name']],on='sector_id',validate='many_to_one',how='left')
     if m.group_id.isna().any() or m.code.duplicated().any():raise ValueError('Unmapped or duplicate stock')
-    m=m.rename(columns={'sector_id':'original_sector_id','sector':'original_sector','group_id':'sector_id','group_name':'sector'})
+    m=m.drop(columns=['sector_id','sector']).rename(columns={'group_id':'sector_id','group_name':'sector'})
     t=x[['group_id','industry','group_name']].drop_duplicates().rename(columns={'group_id':'sector_id','group_name':'sector'})
     if t.sector_id.duplicated().any():raise ValueError('Cross-parent group')
     b=benchmark.sort_values('date').drop_duplicates('date').reset_index(drop=True)

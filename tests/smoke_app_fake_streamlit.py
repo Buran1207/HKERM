@@ -16,7 +16,7 @@ class FakeWidget:
         n=self.name
         if n=='cache_data':return lambda f:f
         if n=='selectbox':
-            if kwargs.get('key')=='hkerm_granularity':return os.environ.get('FAKE_GRANULARITY','medium')
+            assert kwargs.get('key')!='hkerm_granularity', 'Classification switch must not exist'
             opts=kwargs.get('options',args[1] if len(args)>1 else [])
             if len(opts) and args and args[0]=='Language / 语言':return os.environ.get('FAKE_LANG','中文')
             return opts[kwargs.get('index',0)] if len(opts) else None
@@ -46,7 +46,9 @@ for key in ['set_page_config','markdown','selectbox','caption','divider','cache_
 mod.sidebar=fake;mod.column_config=fake;sys.modules['streamlit']=mod
 ns=runpy.run_path(str(base/'app.py'),run_name='__main__')
 assert recorded_tabs[0] in ('Rotation map','轮动地图')
-assert len(ns['tax'])==(80 if os.environ.get('FAKE_GRANULARITY')=='original' else 42)
+assert len(ns['tax'])==42
+assert not {'original_sector','original_sector_id'}.intersection(ns['master'].columns)
+assert all(not {'original_sector','original_sector_id','Original subindustry','原细分赛道'}.intersection(df.columns) for df,_ in recorded_tables if hasattr(df,'columns'))
 if not os.environ.get('FAKE_DATE'):
     stage=[df for df,_ in recorded_tables if 'Stage' in df.columns or '当前象限' in df.columns]
     assert stage and all('&' not in str(v) for df in stage for v in df['Stage' if 'Stage' in df.columns else '当前象限'])
