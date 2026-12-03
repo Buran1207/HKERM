@@ -4,6 +4,8 @@ from pathlib import Path
 base=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(base))
 figures=[]
+recorded_tables=[]
+recorded_tabs=[]
 class FakeWidget:
     def __init__(self,name='fake'):
         self.name=name;self.column_config=self;self.sidebar=self
@@ -14,6 +16,7 @@ class FakeWidget:
         n=self.name
         if n=='cache_data':return lambda f:f
         if n=='selectbox':
+            if kwargs.get('key')=='hkerm_granularity':return os.environ.get('FAKE_GRANULARITY','medium')
             opts=kwargs.get('options',args[1] if len(args)>1 else [])
             if len(opts) and args and args[0]=='Language / 语言':return os.environ.get('FAKE_LANG','中文')
             return opts[kwargs.get('index',0)] if len(opts) else None
@@ -26,7 +29,10 @@ class FakeWidget:
         if n=='columns':
             length=args[0] if args else kwargs.get('spec',1)
             return [FakeWidget('col') for _ in range(length if isinstance(length,int) else len(length))]
-        if n=='tabs':return [FakeWidget('tab') for _ in args[0]]
+        if n=='tabs':
+            recorded_tabs.extend(args[0]);return [FakeWidget('tab') for _ in args[0]]
+        if n=='dataframe':
+            recorded_tables.append((args[0],kwargs.get('column_config',{})));return None
         if n=='multiselect':return kwargs.get('default',[])
         if n=='text_input':return ''
         if n=='plotly_chart':
@@ -39,7 +45,13 @@ for key in ['set_page_config','markdown','selectbox','caption','divider','cache_
     setattr(mod,key,FakeWidget(key))
 mod.sidebar=fake;mod.column_config=fake;sys.modules['streamlit']=mod
 ns=runpy.run_path(str(base/'app.py'),run_name='__main__')
+assert recorded_tabs[0] in ('Rotation map','轮动地图')
+assert len(ns['tax'])==(80 if os.environ.get('FAKE_GRANULARITY')=='original' else 42)
 if not os.environ.get('FAKE_DATE'):
+    stage=[df for df,_ in recorded_tables if 'Stage' in df.columns or '当前象限' in df.columns]
+    assert stage and all('&' not in str(v) for df in stage for v in df['Stage' if 'Stage' in df.columns else '当前象限'])
+    links=[(df,c) for df,c in recorded_tables if 'Company' in c or '公司名称' in c]
+    assert links and all('TradingView ↗' not in df.columns for df,c in links)
     assert figures, 'Latest-date map should render with valid data'
 if figures:
     f=figures[0];assert len(f.layout.shapes)==6, 'four quadrant backgrounds + two neutral lines required'

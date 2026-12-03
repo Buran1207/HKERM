@@ -1,5 +1,6 @@
 """HKERM | Hong Kong Equity Rotation Monitor — read-only research dashboard."""
 from pathlib import Path
+from hkerm_groups import research_view, GROUP_VERSION, company_link, COMPANY_LINK_PATTERN
 import io
 import re
 import numpy as np
@@ -48,7 +49,7 @@ _TRANSLATIONS={
  '固定2026-10-09成分名单回看；非历史真实指数成分。':'Constituent list fixed as of 2026-10-09; not historical index membership.',
  '研究试算 · 未复权价格 · 非交易信号':'Research only · Unadjusted prices · Not trading signals',
  '市场总览':'Market overview','轮动地图':'Rotation map','赛道深度':'Sector explorer','个股筛选':'Stock explorer','方法与数据质量':'Methodology & data quality',
- '领先强化':'Leading & strengthening','领先减弱':'Leading & weakening','落后改善':'Lagging & improving','落后持续':'Lagging & weakening',
+ '领先强化':'Leading','领先减弱':'Weakening','落后改善':'Improving','落后持续':'Lagging',
  '相对强弱排行榜':'Relative performance ranking','状态分布':'Rotation state distribution','研究提醒':'Research notes',
  '赛道成分股速览':'Sector constituents quick view','选择赛道 · 查看成分股':'Select sector · View constituents',
  '全部赛道排名':'All sector rankings','相对强度 × 边际动量':'Relative strength × momentum',
@@ -84,7 +85,7 @@ _TRANSLATIONS={
  '下载当前筛选股票 CSV':'Download filtered stocks CSV','在 TradingView 打开该股票 ↗':'Open this stock in TradingView ↗',
  '打开图表 ↗':'Open chart ↗','TradingView ↗':'TradingView ↗',
 }
-_TRANSLATIONS['口径：赛道X日收益＝窗口期初总市值代理（收盘价×总股本）加权个股X日原始价格收益；赛道X日超额＝赛道X日收益－恒生综指同期收益。未复权，极端原始价格跳变窗口已过滤。']='Method: X-day sector return is weighted by start-of-window market-cap proxy (close × total shares); sector excess equals sector return minus the corresponding HSCI return. Unadjusted prices; extreme raw-price jump windows are excluded.'
+_TRANSLATIONS['口径：赛道X日收益＝窗口期初总市值代理（收盘价×总股本）加权个股X日原始价格收益；赛道X日超额＝赛道X日收益－恒生综指同期收益。未复权；非标准观察周期过滤极端原始价格跳变。']='Method: X-day sector return is weighted by start-of-window market-cap proxy (close × total shares); sector excess equals sector return minus the corresponding HSCI return. Unadjusted prices; extreme raw-price jumps are excluded for nonstandard horizons.'
 _TRANSLATIONS['无需跳转页面：选择任意赛道，立即查看其中所有股票及市值排序。行业筛选与研究日期同步生效。']='Select a sector to view its stocks and cap-proxy ranking without leaving this page. Industry and date filters apply.'
 _TRANSLATIONS['强势≠资金净流入。成交量、价格及南向持仓属于不同证据；当前数据尚未纳入南向资金或业绩催化。']='Relative strength does not imply net capital inflow. Volume, price and Southbound holdings are distinct evidence. Southbound flows and earnings catalysts are not included.'
 _TRANSLATIONS['最多显示按市值排序前25只；完整名单可在「市场总览」的赛道速览查看。']='Displays up to 25 largest stocks; the full constituent list is on Market overview.'
@@ -144,6 +145,15 @@ def load(data_version):
  for col in ['HSI','HSCEI','HSTECH']:m[col]=pd.to_numeric(m[col],errors='coerce').fillna(0).astype(int)
  return s,p,m,t,b
 sectors,prices,master,tax,bench=load(tuple((BASE/'data'/name).stat().st_mtime_ns for name in ('sector_daily.csv.gz','stock_daily.csv.gz','stock_master.csv','taxonomy.csv','benchmark.csv')))
+# Default medium-granularity research overlay; raw production data is unchanged.
+with st.sidebar:
+ granularity=st.selectbox('Sector granularity' if EN else '赛道分类粒度',
+     ['medium','original'],format_func=lambda v: ('42 research groups' if EN else '42个研究赛道') if v=='medium' else ('80 original subindustries' if EN else '80个原细分赛道'),key='hkerm_granularity')
+@st.cache_data(show_spinner=False)
+def cached_research_view(prices,master,tax,bench,version):
+ return research_view(prices,master,tax,bench)
+if granularity=='medium':
+ sectors,master,tax=cached_research_view(prices,master,tax,bench,GROUP_VERSION)
 sectors=sectors.merge(tax[['sector_id','industry']],on='sector_id',how='left')
 # Research-calendar dates are actual bundled sessions shared by sector and HSCI.
 calendar=pd.DatetimeIndex(sorted(set(sectors.date)&set(bench.date)))
@@ -203,22 +213,20 @@ def tradingview_url(code):
     return f'https://www.tradingview.com/symbols/HKEX-{ticker}/'
 
 def linked_stock_table(table, code_column, label='TradingView ↗'):
-    """Provide real clickable per-stock external links, alongside all original columns."""
+    """Company name is a clickable instrument link; raw data stays unchanged."""
     result=table.copy()
-    # Resolve the ticker from raw schema first. Some callers already localize headers.
-    # Never assume a Chinese column exists when the UI is in English.
-    candidates=[code_column,T(code_column),'股票代码','股票','代码','Ticker','code']
-    found=next((candidate for candidate in candidates if candidate in result.columns),None)
-    if found is None:
-        st.error(T('缺少股票代码字段；无法建立TradingView链接。'))
-        st.dataframe(result,use_container_width=True,hide_index=True)
+    found=next((c for c in [code_column,T(code_column),'股票代码','股票','代码','Ticker','code'] if c in result.columns),None)
+    name_col=next((c for c in ['公司名称','名称','Company','Name','name'] if c in result.columns),None)
+    if found is None or name_col is None:
+        st.dataframe(result.rename(columns=T),use_container_width=True,hide_index=True)
         return
-    # Add URL before changing display headers. The link column is independent of language.
-    result['TradingView ↗']=result[found].map(tradingview_url)
-    result=result.rename(columns={c:T(c) for c in result.columns if c!='TradingView ↗'})
+    result[name_col]=[company_link(code,name) for code,name in zip(result[found],result[name_col])]
+    result=result.rename(columns={c:('Company' if EN else '公司名称') if c==name_col else T(c) for c in result.columns})
+    company='Company' if EN else '公司名称'
     st.dataframe(result,use_container_width=True,hide_index=True,
         height=min(650,80+len(result)*35),
-        column_config={'TradingView ↗':st.column_config.LinkColumn('TradingView ↗',display_text=T('打开图表 ↗'))})
+        column_config={company:st.column_config.LinkColumn(company,display_text=COMPANY_LINK_PATTERN,
+            help='Open TradingView' if EN else '点击公司名称打开TradingView')})
 
 def figstyle(fig,height=420):
  fig.update_layout(template='plotly_white',height=height,margin=dict(l=10,r=20,t=32,b=20),font=dict(family='Arial, sans-serif',size=12,color='#20334a'),paper_bgcolor='#ffffff',plot_bgcolor='#ffffff',hoverlabel=dict(bgcolor='white'),legend=dict(orientation='h',y=1.12,x=0))
@@ -307,7 +315,7 @@ def view_table(df,columns=None):
 def sector_constituents(sid, asof, limit=None):
     """Point-in-time *prices*, fixed current membership; no returns are recomputed."""
     cols=['code','close','amount','cap','ret_1','ret_5','ret_20','ret_60']
-    members=master.loc[master.sector_id==sid,['code','name','sector','mapping_review']].merge(
+    members=master.loc[master.sector_id==sid,['code','name','sector','mapping_review']+(['original_sector'] if 'original_sector' in master.columns else [])].merge(
         prices.loc[prices.date==asof,cols],on='code',how='left'
     ).sort_values('cap',ascending=False,na_position='last')
     members=members.merge(stock_custom,on='code',how='left')
@@ -317,8 +325,9 @@ def sector_constituents(sid, asof, limit=None):
     members[f'{horizon}D收益(%)']=(members.ret_custom*100).round(2)
     shown=['code','name','总市值代理(亿)','成交额(百万)',f'{horizon}D收益(%)',
            '1D收益(%)','5D收益(%)','20D收益(%)','60D收益(%)','mapping_review']
+    if 'original_sector' in members.columns: shown.insert(2,'original_sector')
     visible=members[list(dict.fromkeys(shown))].rename(
-        columns={'code':'股票代码','name':'公司名称','mapping_review':'分类核验'})
+        columns={'code':'股票代码','name':'公司名称','mapping_review':'分类核验','original_sector':('Original subindustry' if EN else '原细分赛道')})
     # Keep stable raw column names for all downstream consumers; localize only on display.
     return visible if limit is None else visible.head(limit)
 
@@ -340,14 +349,61 @@ def stock_chart(stock_code, asof):
     st.caption((f"Sector: {obj['sector']} · Mapping: {obj['mapping_review']}. Unadjusted price history is limited to bundled dates." if EN else f"细分赛道：{obj['sector']} ｜ 分类状态：{obj['mapping_review']}。走势图仅覆盖网页内置交易日，未复权。"))
 
 def description():
- st.caption(T('口径：赛道X日收益＝窗口期初总市值代理（收盘价×总股本）加权个股X日原始价格收益；赛道X日超额＝赛道X日收益－恒生综指同期收益。未复权，极端原始价格跳变窗口已过滤。'))
+ st.caption(T('口径：赛道X日收益＝窗口期初总市值代理（收盘价×总股本）加权个股X日原始价格收益；赛道X日超额＝赛道X日收益－恒生综指同期收益。未复权；非标准观察周期过滤极端原始价格跳变。'))
 
 st.markdown('<div class="kicker">HKERM  /  INSTITUTIONAL MARKET MONITOR</div>',unsafe_allow_html=True)
 st.title('Hong Kong Equity Rotation Monitor' if EN else '香港股票行业轮动监测')
 st.caption((f'As of {selected} · Fixed HSCI research universe 581 stocks · Qualifying sectors {len(frame)}/{len(tax)} · Daily' if EN else f'研究日期 {selected}　·　HSCI固定成分研究池 581只　·　当前有效赛道 {len(frame)} / {len(tax)}　·　数据频率：日度'))
-tabs=st.tabs([T(x) for x in ['市场总览','轮动地图','赛道深度','个股筛选','方法与数据质量']])
+tabs=st.tabs([T(x) for x in ['轮动地图','市场总览','赛道深度','个股筛选','方法与数据质量']])
 
 with tabs[0]:
+ st.markdown('### Relative Rotation Graph' if EN else '### Relative Rotation Graph · 赛道轮动地图')
+ st.caption('HSCI benchmark · Daily · SMA(10/30/9) · StockCharts-style, not proprietary JdK' if EN else '恒生综合指数 HSCI · 日线 · SMA(10/30/9) · StockCharts 风格（非官方 JdK）')
+ # Three calendar months for the benchmark preview only. Full history feeds SMA.
+ preview=bench.loc[(bench.date<=asof)&(bench.date>=asof-pd.DateOffset(months=3)),['date','close']].sort_values('date')
+ if not preview.empty:
+  small=go.Figure(go.Scatter(x=preview.date,y=preview.close,mode='lines',name='HSCI',line=dict(color='#263e56',width=2),hovertemplate='%{x|%Y-%m-%d}<br>HSCI %{y:,.2f}<extra></extra>'))
+  small.update_layout(title='HSCI · 3-month display' if EN else 'HSCI · 最近3个月展示',showlegend=False)
+  st.plotly_chart(figstyle(small,190),use_container_width=True,key='hkerm_hsci_preview')
+ if len(frame):
+  valid=frame.loc[np.isfinite(frame.rrg_x)&np.isfinite(frame.rrg_y)].copy()
+  ids=frame.sector_id.tolist();labels=dict(zip(frame.sector_id,frame.sector))
+  available=valid.sector_id.tolist()
+  if available:
+   c1,c2=st.columns([2.2,1])
+   with c1:
+    chosen=st.multiselect('Sectors / 赛道' if EN else '选择显示赛道',options=available,
+       default=available[:8],format_func=lambda v:f'{labels.get(v,v)} ({v})',key='hkerm_sma_sectors_'+granularity,
+       help='Default: top 8 under current ranking/filter. Select any/all eligible sectors.' if EN else '默认展示当前筛选及收益排名前8个有效赛道；可自行选择任意或全部有效赛道。')
+   with c2:
+    days=st.slider('Tail Length (prior sessions)' if EN else 'Tail Length · 前序交易日',min_value=1,max_value=40,value=4,step=1,key='hkerm_sma_tail')
+   show_labels=st.checkbox('Show endpoint labels' if EN else '显示终点赛道名称',value=True,key='hkerm_sma_labels')
+   current=valid[valid.sector_id.isin(chosen)].copy()
+   if not current.empty:
+    chart=rotation_map(current,rrg,asof,days,EN,show_labels)
+    st.plotly_chart(chart,use_container_width=True,key='hkerm_sma_rotation',config={'displaylogo':False,'scrollZoom':True})
+    st.caption(('Tail '+str(days)+' = up to '+str(days)+' prior trading-session points + current point. Color follows the current quadrant. Missing dates break the trail; display settings do not alter SMA.' if EN else f'Tail {days}＝最多{days}个历史交易日节点＋最新点；整条轨迹颜色取当前象限。缺失日期断开，不跨缺口连线；尾长及3个月展示窗口均不影响SMA计算。'))
+    table=current[['rank','sector_id','sector','state','rrg_x','rrg_y',ret,ex]].copy()
+    table['state']=table['state'].map({'领先强化':'Leading' if EN else '领先','领先减弱':'Weakening' if EN else '减弱','落后改善':'Improving' if EN else '改善','落后持续':'Lagging' if EN else '落后','历史不足':'Insufficient history' if EN else '历史不足'})
+    table['rrg_x']=table.rrg_x.round(3);table['rrg_y']=table.rrg_y.round(3)
+    table[ret]=(table[ret]*100).round(2);table[ex]=(table[ex]*100).round(2)
+    table=table.rename(columns={'rank':T('排名'),'sector_id':'ID','sector':T('细分赛道'),'state':('Stage' if EN else '当前象限'),'rrg_x':'RS-Ratio (X)','rrg_y':'RS-Momentum (Y)',ret:T(f'{horizon}D赛道收益')+' (%)',ex:T(f'{horizon}D超额vs HSCI')+' (%)'})
+    view_table(table)
+   else:
+    st.info('Select at least one sector.' if EN else '请选择至少一个赛道。')
+  else:
+   st.info('No valid SMA coordinate pair under the current filters; 38 consecutive valid observations are required.' if EN else '当前筛选下没有有效SMA坐标；完整坐标至少需要连续38个有效观测点。')
+  st.caption((f'{len(available)}/{len(frame)} qualifying sectors have a valid coordinate pair on {selected}.' if EN else f'{selected}：当前筛选的{len(frame)}个赛道中，{len(available)}个具有完整坐标。'))
+  st.markdown(T('#### 赛道成分股'))
+  quick_sid=st.selectbox(T('查看地图赛道成分股'),ids,format_func=lambda x:labels.get(x,x),key='rotation_quick_sector')
+  linked_stock_table(sector_constituents(quick_sid,asof,limit=25),'股票代码')
+  st.caption(T('最多显示按市值排序前25只；完整名单可在「市场总览」的赛道速览查看。'))
+ else:
+  st.info('No qualifying sectors; adjust the sidebar filters.' if EN else '当前没有符合条件的赛道，请调整左侧筛选条件。')
+ description()
+
+
+with tabs[1]:
  a,b,c,d=st.columns(4)
  a.metric(f'HSCI {horizon}D '+('raw price return' if EN else '原始价格收益'),pct(bm))
  b.metric(T('跑赢HSCI的赛道'),f'{int((frame[ex]>0).sum())} / {len(frame)}')
@@ -391,53 +447,6 @@ with tabs[0]:
  listing.columns=[T('排名'),T('一级行业'),T('细分赛道'),T('状态'),T('有效股数'),T(f'{horizon}D赛道收益'),T(f'{horizon}D超额vs HSCI'),T('上涨广度'),T('最大市值权重'),T('RRG相对趋势 X'),T('RRG相对动量 Y')];listing[T('状态')]=display_states(listing[T('状态')])
  st.dataframe(listing,use_container_width=True,hide_index=True,column_config={T(f'{horizon}D赛道收益'):st.column_config.NumberColumn(format='%.2f%%'),T(f'{horizon}D超额vs HSCI'):st.column_config.NumberColumn(format='%.2f%%')}) if False else view_table(listing.assign(**{T(f'{horizon}D赛道收益'):(listing[T(f'{horizon}D赛道收益')]*100).round(2),T(f'{horizon}D超额vs HSCI'):(listing[T(f'{horizon}D超额vs HSCI')]*100).round(2),T('上涨广度'):(listing[T('上涨广度')]*100).round(1),T('最大市值权重'):(listing[T('最大市值权重')]*100).round(1),T('RRG相对趋势 X'):listing[T('RRG相对趋势 X')].round(3),T('RRG相对动量 Y'):listing[T('RRG相对动量 Y')].round(3)}))
  st.download_button(T('下载当前日期赛道排名 CSV'),frame.to_csv(index=False).encode('utf-8-sig'),file_name=f'HKERM_sector_{selected}_{horizon}D.csv',mime='text/csv')
-
-with tabs[1]:
- st.markdown('### Relative Rotation Graph' if EN else '### Relative Rotation Graph · 赛道轮动地图')
- st.caption('HSCI benchmark · Daily · SMA(10/30/9) · StockCharts-style, not proprietary JdK' if EN else '恒生综合指数 HSCI · 日线 · SMA(10/30/9) · StockCharts 风格（非官方 JdK）')
- # Three calendar months for the benchmark preview only. Full history feeds SMA.
- preview=bench.loc[(bench.date<=asof)&(bench.date>=asof-pd.DateOffset(months=3)),['date','close']].sort_values('date')
- if not preview.empty:
-  small=go.Figure(go.Scatter(x=preview.date,y=preview.close,mode='lines',name='HSCI',line=dict(color='#263e56',width=2),hovertemplate='%{x|%Y-%m-%d}<br>HSCI %{y:,.2f}<extra></extra>'))
-  small.update_layout(title='HSCI · 3-month display' if EN else 'HSCI · 最近3个月展示',showlegend=False)
-  st.plotly_chart(figstyle(small,190),use_container_width=True,key='hkerm_hsci_preview')
- if len(frame):
-  valid=frame.loc[np.isfinite(frame.rrg_x)&np.isfinite(frame.rrg_y)].copy()
-  ids=frame.sector_id.tolist();labels=dict(zip(frame.sector_id,frame.sector))
-  available=valid.sector_id.tolist()
-  if available:
-   c1,c2=st.columns([2.2,1])
-   with c1:
-    chosen=st.multiselect('Sectors / 赛道' if EN else '选择显示赛道',options=available,
-       default=available[:8],format_func=lambda v:f'{labels.get(v,v)} ({v})',key='hkerm_sma_sectors',
-       help='Default: top 8 under current ranking/filter. Select any/all eligible sectors.' if EN else '默认展示当前筛选及收益排名前8个有效赛道；可自行选择任意或全部有效赛道。')
-   with c2:
-    days=st.slider('Tail Length (prior sessions)' if EN else 'Tail Length · 前序交易日',min_value=1,max_value=40,value=4,step=1,key='hkerm_sma_tail')
-   show_labels=st.checkbox('Show endpoint labels' if EN else '显示终点赛道名称',value=True,key='hkerm_sma_labels')
-   current=valid[valid.sector_id.isin(chosen)].copy()
-   if not current.empty:
-    chart=rotation_map(current,rrg,asof,days,EN,show_labels)
-    st.plotly_chart(chart,use_container_width=True,key='hkerm_sma_rotation',config={'displaylogo':False,'scrollZoom':True})
-    st.caption(('Tail '+str(days)+' = up to '+str(days)+' prior trading-session points + current point. Color follows the current quadrant. Missing dates break the trail; display settings do not alter SMA.' if EN else f'Tail {days}＝最多{days}个历史交易日节点＋最新点；整条轨迹颜色取当前象限。缺失日期断开，不跨缺口连线；尾长及3个月展示窗口均不影响SMA计算。'))
-    table=current[['rank','sector_id','sector','state','rrg_x','rrg_y',ret,ex]].copy()
-    table['state']=display_states(table['state'])
-    table['rrg_x']=table.rrg_x.round(3);table['rrg_y']=table.rrg_y.round(3)
-    table[ret]=(table[ret]*100).round(2);table[ex]=(table[ex]*100).round(2)
-    table=table.rename(columns={'rank':T('排名'),'sector_id':'ID','sector':T('细分赛道'),'state':T('状态'),'rrg_x':'RS-Ratio (X)','rrg_y':'RS-Momentum (Y)',ret:T(f'{horizon}D赛道收益')+' (%)',ex:T(f'{horizon}D超额vs HSCI')+' (%)'})
-    view_table(table)
-   else:
-    st.info('Select at least one sector.' if EN else '请选择至少一个赛道。')
-  else:
-   st.info('No valid SMA coordinate pair under the current filters; 38 consecutive valid observations are required.' if EN else '当前筛选下没有有效SMA坐标；完整坐标至少需要连续38个有效观测点。')
-  st.caption((f'{len(available)}/{len(frame)} qualifying sectors have a valid coordinate pair on {selected}.' if EN else f'{selected}：当前筛选的{len(frame)}个赛道中，{len(available)}个具有完整坐标。'))
-  st.markdown(T('#### 赛道成分股'))
-  quick_sid=st.selectbox(T('查看地图赛道成分股'),ids,format_func=lambda x:labels.get(x,x),key='rotation_quick_sector')
-  linked_stock_table(sector_constituents(quick_sid,asof,limit=25),'股票代码')
-  st.caption(T('最多显示按市值排序前25只；完整名单可在「市场总览」的赛道速览查看。'))
- else:
-  st.info('No qualifying sectors; adjust the sidebar filters.' if EN else '当前没有符合条件的赛道，请调整左侧筛选条件。')
- description()
-
 
 with tabs[2]:
  options=frame.sector_id.tolist()
@@ -537,9 +546,10 @@ with tabs[4]:
 **最大市值权重**：当前赛道最大一只股票在窗口期初的总市值代理权重。
 
 **研究页面不显示南向净流入或基本面催化**：当前材料不足以核实这些字段。不会将成交量解释为实际资金流入。""")
- st.markdown(('**Flexible lookback:** 1/5/20/60-session returns reuse the bundled original calculated columns. Other 1–60-session returns are recalculated using observed raw closes and start-of-window capitalization weights, with >35% raw single-session jump filtering. Early dates without enough bundled history show missing returns instead of made-up values.' if EN else '**自选观察周期**：1、5、20、60交易日沿用原始预计算字段；其他1–60日周期使用打包股票原始收盘价和期初市值代理重新加权计算，并过滤窗口内日涨跌绝对值超过35%的异常跳变。最早日期若缺少窗口数据，收益显示为空，不补造历史。'))
+ st.markdown(('**Flexible lookback:** 1/5/20/60-session returns reuse the bundled original columns in original mode; in research-group mode they are rebuilt from observed endpoints. Other 1–60-session returns are recalculated using observed raw closes and start-of-window capitalization weights, with >35% raw single-session jump filtering. Early dates without enough bundled history show missing returns instead of made-up values.' if EN else '**自选观察周期**：原分类下1、5、20、60交易日沿用原始预计算字段；研究分类下按实际起止行情重新计算；其他1–60日周期使用打包股票原始收盘价和期初市值代理重新加权计算，并过滤窗口内日涨跌绝对值超过35%的异常跳变。最早日期若缺少窗口数据，收益显示为空，不补造历史。'))
+ st.markdown('**Research grouping:** 42 medium-granularity groups are the default; switch to 80 original subindustries in the sidebar. Returns are recomputed from stock-level exact observed start/end prices and starting cap, not averaged from old sector returns. Early merged horizons without in-bundle starting observations are unavailable; the original view retains precomputed history.' if EN else '**研究分类**：默认42个中等粒度赛道，侧栏可切换原80细分赛道。合并赛道按个股准确起止收盘价与期初市值重新计算，非原赛道收益平均。合并视图早期缺乏期初行情的窗口显示空值；原分类保留已有预计算历史。')
  st.markdown(T('#### 数据来源'))
- st.write('HKEX Daily Quotations for new stock EOD data; HSCI remains Eastmoney 124.HSCI. Market cap proxy = close × last known inferred shares. Original historical data and fixed taxonomy retained.' if EN else '新增个股收盘行情：港交所每日公开报价报告；HSCI仍沿用东方财富124.HSCI。市值代理＝收盘价×最近已知反推股本。原有历史行情、赛道及分类不变。')
+ st.write('HKEX Daily Quotations for new stock EOD data; HSCI remains Eastmoney 124.HSCI. Market cap proxy = close × last known inferred shares. Original historical data and fixed taxonomy retained; research groups are an overlay.' if EN else '新增个股收盘行情：港交所每日公开报价报告；HSCI仍沿用东方财富124.HSCI。市值代理＝收盘价×最近已知反推股本。原有历史行情与生产分类不变；研究赛道为独立合并视图。')
  st.markdown(T('#### 数据质量摘要'))
  qa1,qa2,qa3=st.columns(3)
  qa1.metric(T('母池股票数'),len(master));qa2.metric(T('现有细分赛道'),len(tax));qa3.metric(T('网页可选日期'),len(calendar))
