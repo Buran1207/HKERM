@@ -1,12 +1,12 @@
 {
-  "release_id": "HK_HKEX_20261203T091820",
-  "asof": "2026-12-02",
-  "requested_asof": "2026-12-02",
+  "release_id": "HK_HKEX_20261204T102058",
+  "asof": "2026-12-03",
+  "requested_asof": "2026-12-03",
   "pending_report": false,
   "pending_index": false,
-  "report_asof": "2026-12-02",
-  "created": "2026-12-03T09:18:20.092622+08:00",
-  "prior_asof": "2026-12-01",
+  "report_asof": "2026-12-03",
+  "created": "2026-12-04T10:20:58.478585+08:00",
+  "prior_asof": "2026-12-02",
   "source": "HKEX Daily Quotations",
   "benchmark": "Eastmoney 124.HSCI",
   "price_adjustment": "none",
@@ -18,13 +18,13 @@
   "cap_method": "official close * last known shares inferred from historical cap/close; not daily verified issued shares",
   "overlap_checks": [
     {
-      "date": "2026-11-30",
+      "date": "2026-12-01",
       "matched": 573,
       "close_match": 1.0,
       "amount_match": 1.0
     },
     {
-      "date": "2026-12-01",
+      "date": "2026-12-02",
       "matched": 573,
       "close_match": 1.0,
       "amount_match": 1.0
@@ -484,6 +484,35 @@
       "stock_count": 573,
       "active_coverage": 0.9913494809688581,
       "anchor_cap_coverage": 0.9989717915765296,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "1440.HK": "not_parsed_or_not_published",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [
+        "S06-13"
+      ],
+      "new_empty_sectors": [],
+      "empty_sector_members": {
+        "S06-13": [
+          "1440.HK"
+        ]
+      }
+    },
+    {
+      "date": "2026-12-03",
+      "stock_count": 573,
+      "active_coverage": 0.9913494809688581,
+      "anchor_cap_coverage": 0.9989650610648215,
       "missing_codes": {
         "0853.HK": "suspended",
         "1440.HK": "not_parsed_or_not_published",
