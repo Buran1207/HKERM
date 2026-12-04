@@ -46,7 +46,7 @@ for key in ['set_page_config','markdown','selectbox','caption','divider','cache_
 mod.sidebar=fake;mod.column_config=fake;sys.modules['streamlit']=mod
 ns=runpy.run_path(str(base/'app.py'),run_name='__main__')
 assert recorded_tabs[0] in ('Rotation map','轮动地图')
-assert len(ns['tax'])==42
+assert len(ns['tax'])==38
 assert not {'original_sector','original_sector_id'}.intersection(ns['master'].columns)
 assert all(not {'original_sector','original_sector_id','Original subindustry','原细分赛道'}.intersection(df.columns) for df,_ in recorded_tables if hasattr(df,'columns'))
 if not os.environ.get('FAKE_DATE'):

@@ -66,7 +66,7 @@ _TRANSLATIONS={
  'HSCI':'HSCI','排名':'Rank','一级行业':'Industry','研究赛道':'Research sector','状态':'State',
  '有效股数':'Valid stocks','上涨广度':'Positive breadth','最大市值权重':'Largest-stock cap weight',
  '超额日变化':'Daily excess change', 'RRG相对趋势 X':'RRG relative trend X', 'RRG相对动量 Y':'RRG relative momentum Y', '历史不足':'Insufficient history', '所选日非交易日，已自动回退至':'Non-trading day: reverted to', 'RRG需要至少连续38个有效观测点；选定日期暂不满足。':'RRG needs at least 38 consecutive valid observations; insufficient as-of history.', '历史曲线展示RRG相对趋势X与SMA9动量Y；自选周期收益使用当前日期重新计算。':'This historical chart shows RRG X and SMA9 momentum Y; the selected-period return is calculated at the research date.','总市值代理(亿)':'Cap proxy (HKD 100m)','成交额(百万)':'Turnover (HKD m)',
- '股票代码':'Ticker','公司名称':'Company','分类核验':'Mapping review','名称':'Name','股票':'Ticker',
+ '产业标签':'Industry tags','有来源支持':'Source-supported','研究归类待复核':'Research mapping / review pending','待主营业务核验':'Business verification pending','股票代码':'Ticker','公司名称':'Company','分类核验':'Mapping review','名称':'Name','股票':'Ticker',
  '代码':'Ticker','收盘价':'Close','分类来源':'Mapping source','核验状态':'Review status',
  '市值代理_亿':'Cap proxy (HKD 100m)','总市值代理(亿)':'Cap proxy (HKD 100m)',
  '当前可用收盘价':'Last available close','5日价格收益':'5D price return',
@@ -310,7 +310,7 @@ def view_table(df,columns=None):
 def sector_constituents(sid, asof, limit=None):
     """Point-in-time *prices*, fixed current membership; no returns are recomputed."""
     cols=['code','close','amount','cap','ret_1','ret_5','ret_20','ret_60']
-    members=master.loc[master.sector_id==sid,['code','name','sector','mapping_review']].merge(
+    members=master.loc[master.sector_id==sid,['code','name','sector','mapping_review','industry_tags']].merge(
         prices.loc[prices.date==asof,cols],on='code',how='left'
     ).sort_values('cap',ascending=False,na_position='last')
     members=members.merge(stock_custom,on='code',how='left')
@@ -319,9 +319,9 @@ def sector_constituents(sid, asof, limit=None):
     for h in (1,5,20,60):members[f'{h}D收益(%)']=(members[f'ret_{h}']*100).round(2)
     members[f'{horizon}D收益(%)']=(members.ret_custom*100).round(2)
     shown=['code','name','总市值代理(亿)','成交额(百万)',f'{horizon}D收益(%)',
-           '1D收益(%)','5D收益(%)','20D收益(%)','60D收益(%)','mapping_review']
+           '1D收益(%)','5D收益(%)','20D收益(%)','60D收益(%)','industry_tags','mapping_review']
     visible=members[list(dict.fromkeys(shown))].rename(
-        columns={'code':'股票代码','name':'公司名称','mapping_review':'分类核验'})
+        columns={'code':'股票代码','name':'公司名称','industry_tags':'产业标签','mapping_review':'分类核验'})
     # Keep stable raw column names for all downstream consumers; localize only on display.
     return visible if limit is None else visible.head(limit)
 
@@ -340,6 +340,8 @@ def stock_chart(stock_code, asof):
     fig=go.Figure(go.Scatter(x=h.date,y=h.close,mode='lines+markers',line=dict(color=COLORS['blue'],width=2.7),name=T('收盘价')))
     fig.update_layout(xaxis_title=T('交易日期'),yaxis_title=T('未复权收盘价'),title=f"{obj['name']} · {stock_code} | "+('Historical prices' if EN else '历史价格'))
     st.plotly_chart(figstyle(fig,340),use_container_width=True)
+    if obj.get('industry_tags'):
+        st.caption(f"{T('产业标签')}: {obj['industry_tags']}")
     st.caption((f"Sector: {obj['sector']} · Mapping: {obj['mapping_review']}. Unadjusted price history is limited to bundled dates." if EN else f"研究赛道：{obj['sector']} ｜ 分类状态：{obj['mapping_review']}。走势图仅覆盖网页内置交易日，未复权。"))
 
 def description():
@@ -367,7 +369,7 @@ with tabs[0]:
    c1,c2=st.columns([2.2,1])
    with c1:
     chosen=st.multiselect('Sectors / 赛道' if EN else '选择显示赛道',options=available,
-       default=available[:8],format_func=lambda v:f'{labels.get(v,v)} ({v})',key='hkerm_sma_sectors_42',
+       default=available[:8],format_func=lambda v:f'{labels.get(v,v)} ({v})',key='hkerm_sma_sectors_38',
        help='Default: top 8 under current ranking/filter. Select any/all eligible sectors.' if EN else '默认展示当前筛选及收益排名前8个有效赛道；可自行选择任意或全部有效赛道。')
    with c2:
     days=st.slider('Tail Length (prior sessions)' if EN else 'Tail Length · 前序交易日',min_value=1,max_value=40,value=4,step=1,key='hkerm_sma_tail')
@@ -469,7 +471,7 @@ with tabs[2]:
   focusstocks['市值代理_亿']=(focusstocks.cap/1e8).round(1)
   focusstocks[f'{horizon}D收益%']=(focusstocks.ret_custom*100).round(2)
   st.markdown(T('**赛道股票（按当日总市值代理排序）**'))
-  linked_stock_table(focusstocks[list(dict.fromkeys(['code','name','close','市值代理_亿',f'{horizon}D收益%','1D收益%','5D收益%','20D收益%','60D收益%','mapping_source','mapping_review']))].rename(columns={'code':'股票','name':'名称','close':'收盘价','mapping_source':'分类来源','mapping_review':'核验状态'}),'股票')
+  linked_stock_table(focusstocks[list(dict.fromkeys(['code','name','close','市值代理_亿',f'{horizon}D收益%','1D收益%','5D收益%','20D收益%','60D收益%','industry_tags','mapping_review']))].rename(columns={'code':'股票','name':'名称','close':'收盘价','industry_tags':'产业标签','mapping_review':'核验状态'}),'股票')
   st.download_button(T('下载该赛道股票数据'),focusstocks.to_csv(index=False).encode('utf-8-sig'),file_name=f'HKERM_{sid}_{selected}.csv',mime='text/csv')
   st.warning(T('该页采用研究用固定成分股分类；个别公司分类仍未按年报全部核验。龙头高度集中时，赛道走势可能主要代表单只股票。'))
 
@@ -498,7 +500,7 @@ with tabs[3]:
   # Selectbox binds the selected code to the stock chart below.
   chosen_code=st.selectbox(T('选择股票 · 显示下方详情及历史走势'),allcodes,
                            format_func=lambda c:f"{c}  {daily.loc[daily.code==c,'name'].iloc[0]}  ·  {daily.loc[daily.code==c,'sector'].iloc[0]}",key='stock_detail_choice')
-  linked_stock_table(daily[list(dict.fromkeys(['code','name','sector','HSI','HSCEI','HSTECH','总市值代理(亿)',f'{horizon}D收益(%)','1D收益(%)','5D收益(%)','20D收益(%)','60D收益(%)','mapping_review']))].rename(columns={'code':'代码','name':'名称','sector':'研究赛道','mapping_review':'分类核验'}),'代码')
+  linked_stock_table(daily[list(dict.fromkeys(['code','name','sector','HSI','HSCEI','HSTECH','总市值代理(亿)',f'{horizon}D收益(%)','1D收益(%)','5D收益(%)','20D收益(%)','60D收益(%)','industry_tags','mapping_review']))].rename(columns={'code':'代码','name':'名称','sector':'研究赛道','industry_tags':'产业标签','mapping_review':'分类核验'}),'代码')
   st.download_button(T('下载当前筛选股票 CSV'),daily.to_csv(index=False).encode('utf-8-sig'),file_name=f'HKERM_stocks_{selected}.csv',mime='text/csv')
   st.divider()
   tv=tradingview_url(chosen_code)
@@ -540,8 +542,9 @@ with tabs[4]:
 **最大市值权重**：当前赛道最大一只股票在窗口期初的总市值代理权重。
 
 **研究页面不显示南向净流入或基本面催化**：当前材料不足以核实这些字段。不会将成交量解释为实际资金流入。""")
- st.markdown('**Flexible lookback:** All 42 research sectors use observed stock closes and start-of-window market-cap weights. Fixed 1/5/20/60-session windows use exact endpoints; other 1–60-session windows additionally exclude stocks with raw single-session jumps above 35%. Insufficient history remains missing.' if EN else '**自选观察周期**：42个研究赛道均使用个股实际收盘价和窗口期初市值加权。1、5、20、60日采用准确起止行情，其他1–60日周期额外过滤单日原始价格跳变绝对值超过35%的股票。历史不足时保持空值。')
- st.markdown('**Research universe:** 42 research sectors across 13 industries, with 581 fixed constituent stocks. Returns use stock-level prices and starting capitalization weights. Sector membership is fixed for historical research.' if EN else '**研究范围**：13个一级行业、42个研究赛道、581只固定研究股票。赛道收益使用个股价格与期初市值加权计算；历史研究采用固定成分分类。')
+ st.markdown('**Flexible lookback:** All 38 research sectors use observed stock closes and start-of-window market-cap weights. Fixed 1/5/20/60-session windows use exact endpoints; other 1–60-session windows additionally exclude stocks with raw single-session jumps above 35%. Insufficient history remains missing.' if EN else '**自选观察周期**：38个研究赛道均使用个股实际收盘价和窗口期初市值加权。1、5、20、60日采用准确起止行情，其他1–60日周期额外过滤单日原始价格跳变绝对值超过35%的股票。历史不足时保持空值。')
+ st.caption('Stock classifications are research assignments; source-supported and pending business-review labels distinguish the evidence level. Industry tags are supplementary, not extra sector memberships.' if EN else '每只证券仅归属一个研究赛道；分类核验状态区分有来源支持及待核验。产业标签仅供辅助研究检索，不增加市值权重。')
+ st.markdown('**Research universe:** 38 research sectors across 13 industries, with 581 fixed constituent stocks. Returns use stock-level prices and starting capitalization weights. Sector membership is fixed for historical research.' if EN else '**研究范围**：13个一级行业、38个研究赛道、581只固定研究股票。赛道收益使用个股价格与期初市值加权计算；历史研究采用固定成分分类。')
  st.markdown(T('#### 数据来源'))
  st.write('HKEX Daily Quotations for new stock EOD data; HSCI remains Eastmoney 124.HSCI. Market cap proxy = close × last known inferred shares.' if EN else '新增个股收盘行情：港交所每日公开报价报告；HSCI仍沿用东方财富124.HSCI。市值代理＝收盘价×最近已知反推股本。')
  st.markdown(T('#### 数据质量摘要'))

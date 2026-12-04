@@ -1,50 +1,48 @@
-"""HKERM research grouping; production taxonomy and quote tables stay untouched."""
+"""HKERM V1.5: fixed 38 research sectors, stock-level mapping; data ingestion unchanged."""
+from pathlib import Path
+import hashlib
 import numpy as np
 import pandas as pd
 import re
 
-# Fixed disjoint crosswalk: (Chinese research group, original sector suffixes).
-GROUPS = {
- 'S01': [('互联网平台与本地生活','01 02 03'),('游戏与数字文娱','04 06'),('在线旅游','05')],
- 'S02': [('AI模型与应用','01 02 06'),('云计算与企业软件','03 04'),('数据安全与数字基础设施','05 07 08')],
- 'S03': [('半导体','01 02 03'),('光通信','04'),('消费电子与零组件','05 06')],
- 'S04': [('创新药与生物技术','01 03'),('CXO','02'),('医疗器械','04'),('医疗服务','05'),('传统制药','06')],
- 'S05': [('新能源与传统整车','01 02'),('汽车零部件与智能驾驶','03 04 08'),('机器人与自动化','05 07'),('家电制造','06')],
- 'S06': [('食品与餐饮','02'),('饮料酒类与烟草','03 08 09'),('服饰美妆与零售','01 04 10 11 13'),('博彩酒店','05'),('教育与商业服务','06 07 12')],
- 'S07': [('银行','01 02'),('保险','03 07'),('券商交易所与金融科技','04 05 06')],
- 'S08': [('住宅开发','01'),('物业与商业地产','02 03'),('建筑工程','04')],
- 'S09': [('油气','01'),('煤炭','02'),('黄金矿业','03'),('工业金属与资源','04 05')],
- 'S10': [('电信运营商','01'),('电力与绿电运营','02 04'),('燃气水务','03')],
- 'S11': [('航运港口与物流','01 02'),('航空与机场','03'),('工程机械与通用工业','04 05 06')],
- 'S12': [('电池与储能','01 02'),('光伏与环保低碳','03 05 06')],
- 'S13': [('综合控股与贸易','01 02')],
-}
-GROUP_VERSION='research42_v1_4'
+BASE=Path(__file__).resolve().parent
+# Cache token also changes when the two classification tables are edited.
+GROUP_VERSION='research38_v1_5_'+hashlib.sha256((BASE/'RESEARCH_GROUPS.csv').read_bytes()+(BASE/'STOCK_CLASSIFICATION.csv').read_bytes()).hexdigest()[:16]
 
-def crosswalk(tax):
-    rows=[]
-    for parent,groups in GROUPS.items():
-        for i,(name,suffixes) in enumerate(groups,1):
-            for suffix in suffixes.split():rows.append((f'{parent}-{suffix}',f'R{parent[1:]}-{i:02d}',name))
-    x=pd.DataFrame(rows,columns=['sector_id','group_id','group_name'])
-    if x.sector_id.duplicated().any() or tax.sector_id.duplicated().any() or set(x.sector_id)!=set(tax.sector_id):
-        raise ValueError('Research crosswalk does not match production taxonomy exactly')
-    x=x.merge(tax[['sector_id','industry','sector']],on='sector_id',validate='one_to_one')
-    return x
+
+def classification_tables():
+    groups=pd.read_csv(BASE/'RESEARCH_GROUPS.csv',dtype={'group_id':str,'group_name':str,'industry':str})
+    stock=pd.read_csv(BASE/'STOCK_CLASSIFICATION.csv',dtype=str,keep_default_na=False)
+    if len(groups)!=38 or groups.group_id.duplicated().any() or groups.group_name.duplicated().any() or groups.industry.nunique()!=13:
+        raise ValueError('Expected 38 research sectors in 13 industries')
+    if len(stock)!=581 or stock.code.duplicated().any() or set(stock.group_id)!=set(groups.group_id):
+        raise ValueError('Expected 581 uniquely classified securities and 38 populated research sectors')
+    if not (groups.group_id.map(stock.group_id.value_counts())==groups.stock_count).all():
+        raise ValueError('Research sector member counts do not match stock classification')
+    chk=stock.merge(groups,on='group_id',suffixes=('_stock','_group'),validate='many_to_one')
+    for field in ('industry','group_name'):
+        if not chk[f'{field}_stock'].eq(chk[f'{field}_group']).all():
+            raise ValueError('Conflicting classification metadata: '+field)
+    return groups,stock
+
 
 def research_view(prices,master,tax,benchmark):
-    """Rebuild fixed-horizon research aggregates from exact observed endpoints.
+    """Rebuild every research sector from exact stock price endpoints and start caps.
 
-    Same start-cap weights and no fixed-horizon jump filter as production.
-    Cannot recover pre-bundle starting caps: leave early windows missing.
-    Never alter the underlying master, prices, taxonomy or stored sector tables.
+    Fixed horizons retain production methodology; no lookahead or fabricated history.
+    Production data and daily updater remain untouched. The stock-level mapping is
+    authoritative for all research screens, including cross-industry corrections.
     """
-    x=crosswalk(tax)
-    m=master.merge(x[['sector_id','group_id','group_name']],on='sector_id',validate='many_to_one',how='left')
-    if m.group_id.isna().any() or m.code.duplicated().any():raise ValueError('Unmapped or duplicate stock')
-    m=m.drop(columns=['sector_id','sector']).rename(columns={'group_id':'sector_id','group_name':'sector'})
-    t=x[['group_id','industry','group_name']].drop_duplicates().rename(columns={'group_id':'sector_id','group_name':'sector'})
-    if t.sector_id.duplicated().any():raise ValueError('Cross-parent group')
+    groups,stock=classification_tables()
+    if master.code.duplicated().any() or set(master.code)!=set(stock.code):
+        raise ValueError('Research stock classification does not match the fixed universe; missing='+str(sorted(set(master.code)-set(stock.code)))+' extra='+str(sorted(set(stock.code)-set(master.code))))
+    # Drop legacy display metadata; the new mapping is the only research taxonomy.
+    m=master.drop(columns=['sector_id','sector','industry','mapping_source','mapping_review'],errors='ignore').merge(
+        stock[['code','group_id','group_name','industry_tags','review_status','source_url']],on='code',how='left',validate='one_to_one')
+    m=m.rename(columns={'group_id':'sector_id','group_name':'sector','review_status':'mapping_review'})
+    m['mapping_source']=np.where(m.source_url.ne(''),'Business source reviewed','Research classification')
+    m=m.drop(columns=['source_url'])
+    t=groups[['group_id','group_name','industry']].rename(columns={'group_id':'sector_id','group_name':'sector'})
     b=benchmark.sort_values('date').drop_duplicates('date').reset_index(drop=True)
     dates=pd.DatetimeIndex(b.date)
     p=prices[['date','code','close','cap']].copy()
