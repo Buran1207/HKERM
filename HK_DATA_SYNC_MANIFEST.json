@@ -1,12 +1,12 @@
 {
-  "release_id": "HK_HKEX_20261218T235149",
-  "asof": "2026-12-18",
-  "requested_asof": "2026-12-18",
+  "release_id": "HK_HKEX_20261222T031516",
+  "asof": "2026-12-21",
+  "requested_asof": "2026-12-21",
   "pending_report": false,
   "pending_index": false,
-  "report_asof": "2026-12-18",
-  "created": "2026-12-18T23:51:49.254563+08:00",
-  "prior_asof": "2026-12-17",
+  "report_asof": "2026-12-21",
+  "created": "2026-12-22T03:15:16.850077+08:00",
+  "prior_asof": "2026-12-18",
   "source": "HKEX Daily Quotations",
   "benchmark": "Eastmoney 124.HSCI",
   "price_adjustment": "none",
@@ -18,13 +18,13 @@
   "cap_method": "official close * last known shares inferred from historical cap/close; not daily verified issued shares",
   "overlap_checks": [
     {
-      "date": "2026-12-16",
+      "date": "2026-12-17",
       "matched": 574,
       "close_match": 1.0,
       "amount_match": 1.0
     },
     {
-      "date": "2026-12-17",
+      "date": "2026-12-18",
       "matched": 574,
       "close_match": 1.0,
       "amount_match": 1.0
@@ -775,6 +775,28 @@
       "stock_count": 574,
       "active_coverage": 0.9930795847750865,
       "anchor_cap_coverage": 0.999278625110937,
+      "missing_codes": {
+        "0853.HK": "suspended",
+        "2172.HK": "suspended",
+        "2252.HK": "suspended",
+        "2555.HK": "suspended"
+      },
+      "no_known_share_count": [
+        "00778.HK",
+        "00823.HK",
+        "02778.HK"
+      ],
+      "zero_turnover_codes": [],
+      "cap_method": "close_times_last_known_shares",
+      "empty_sectors": [],
+      "new_empty_sectors": [],
+      "empty_sector_members": {}
+    },
+    {
+      "date": "2026-12-21",
+      "stock_count": 574,
+      "active_coverage": 0.9930795847750865,
+      "anchor_cap_coverage": 0.9992833030459837,
       "missing_codes": {
         "0853.HK": "suspended",
         "2172.HK": "suspended",
